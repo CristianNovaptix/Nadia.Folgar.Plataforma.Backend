@@ -22,6 +22,7 @@ import {
   DeudaHonorario,
   DeudaHonorarioDocument,
   DeudaHonorarioSchema,
+  MedioPago,
 } from './schemas/deuda-honorario.schema';
 import {
   HonorarioConfig,
@@ -283,14 +284,217 @@ describe('FinanzasService (base en memoria)', () => {
     expect(deudas[0].clienteId.toString()).toBe(clienteA.toString());
   });
 
-  it('cambiar el abono no toca la deuda ya generada', async () => {
+  it('cambiar el abono actualiza la deuda del mes en curso si no está pagada entera', async () => {
     await service.guardar(clienteA.toString(), { abono: 50 }, contadora);
     await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    await service.registrarPago(deudaId, { monto: 20 }, contadora);
     await service.guardar(clienteA.toString(), { abono: 70 }, contadora);
 
-    const detalle = await service.detalle(clienteA.toString(), contadora);
+    let detalle = await service.detalle(clienteA.toString(), contadora);
     expect(detalle.abono).toBe(70);
+    // El mes pasa al importe nuevo y conserva lo ya pagado.
+    expect(detalle.deudas[0]).toMatchObject({
+      monto: 70,
+      pagado: 20,
+      saldo: 50,
+      estado: 'parcial',
+    });
+
+    // Ya pagada entera: un cambio de abono posterior no la toca.
+    await service.registrarPago(deudaId, { monto: 50 }, contadora);
+    await service.guardar(clienteA.toString(), { abono: 90 }, contadora);
+    detalle = await service.detalle(clienteA.toString(), contadora);
+    expect(detalle.deudas[0]).toMatchObject({ monto: 70, estado: 'pagada' });
+  });
+
+  it('corrige el importe y el medio de un pago ya cargado', async () => {
+    await service.guardar(clienteA.toString(), { abono: 100 }, contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    let detalle = await service.registrarPago(
+      deudaId,
+      { monto: 100, medio: MedioPago.TRANSFERENCIA },
+      contadora,
+    );
+    const pagoId = detalle.deudas[0].pagos[0]._id;
+
+    detalle = await service.editarPago(
+      deudaId,
+      pagoId,
+      { monto: 60, medio: MedioPago.EFECTIVO },
+      contadora,
+    );
+    expect(detalle.deudas[0]).toMatchObject({ pagado: 60, saldo: 40, estado: 'parcial' });
+    expect(detalle.deudas[0].pagos[0]).toMatchObject({
+      monto: 60,
+      medio: 'efectivo',
+      editadoPorNombre: 'Nadia Folgar',
+    });
+
+    // No puede quedar pagado más que el honorario del mes.
+    await expect(service.editarPago(deudaId, pagoId, { monto: 150 }, contadora)).rejects.toThrow(
+      'supera el honorario',
+    );
+  });
+
+  it('parte el honorario en varias facturas con porcentajes que suman 100', async () => {
+    await service.guardar(clienteA.toString(), { abono: 1000 }, contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+
+    await expect(
+      service.guardarFacturas(
+        clienteA.toString(),
+        {
+          facturas: [
+            { facturadorId: contadoraId.toString(), porcentaje: 60 },
+            { facturadorId: colaboradorId.toString(), porcentaje: 30 },
+          ],
+        },
+        contadora,
+      ),
+    ).rejects.toThrow('sumar 100');
+
+    // También lo puede hacer el colaborador a cargo del cliente.
+    const detalle = await service.guardarFacturas(
+      clienteA.toString(),
+      {
+        facturas: [
+          { facturadorId: contadoraId.toString(), porcentaje: 60 },
+          { facturadorId: colaboradorId.toString(), porcentaje: 40 },
+        ],
+      },
+      colaborador,
+    );
+    const esperado = [
+      { facturador: { nombre: 'Nadia Folgar' }, porcentaje: 60, importe: 600 },
+      { facturador: { nombre: 'Daiana' }, porcentaje: 40, importe: 400 },
+    ];
+    expect(detalle.facturas).toMatchObject(esperado);
+    // Vale desde el mes en curso.
+    expect(detalle.deudas[0].facturas).toMatchObject(esperado);
+
+    const metricas = await service.metricas(contadora);
+    expect(metricas.porFacturador).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nombre: 'Nadia Folgar', abonoTotal: 600 }),
+        expect.objectContaining({ nombre: 'Daiana', abonoTotal: 400 }),
+      ]),
+    );
+
+    // Elegir a una sola persona vuelve a una única factura.
+    const simple = await service.guardar(
+      clienteA.toString(),
+      { abono: 1000, facturadorId: colaboradorId.toString() },
+      contadora,
+    );
+    expect(simple.facturas).toEqual([]);
+    expect(simple.facturador).toMatchObject({ nombre: 'Daiana' });
+  });
+
+  it('un abono que corre desde un mes futuro queda programado y empieza al generarse ese mes', async () => {
+    await service.guardar(clienteA.toString(), { abono: 50 }, contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+    const proximo = sumarMeses(periodo, 1);
+
+    const detalle = await service.guardar(
+      clienteA.toString(),
+      { abono: 80, desdePeriodo: proximo, clasificacion: ' Abono mensual ' },
+      contadora,
+    );
+    // Hoy sigue con el abono de siempre y el mes en curso no cambia.
+    expect(detalle).toMatchObject({
+      abono: 50,
+      abonoProgramado: { monto: 80, desde: proximo },
+      clasificacion: 'Abono mensual',
+    });
     expect(detalle.deudas[0].monto).toBe(50);
+
+    // Al generarse el mes elegido, pasa a ser el abono vigente.
+    await service.generarDeudas(proximo, { origen: 'automatica' });
+    const despues = await service.detalle(clienteA.toString(), contadora);
+    expect(despues).toMatchObject({ abono: 80, abonoProgramado: null });
+    expect(despues.deudas[0]).toMatchObject({ periodo: proximo, monto: 80 });
+    expect(despues.historialAbonos[0]).toMatchObject({ montoAnterior: 50, montoNuevo: 80 });
+  });
+
+  it('un abono que corre desde un mes anterior actualiza esos meses si no están pagados', async () => {
+    const anterior = sumarMeses(periodo, -1);
+    await service.guardar(clienteA.toString(), { abono: 50 }, contadora);
+    await service.generarDeudasManual(anterior, clienteA.toString(), contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+
+    const detalle = await service.guardar(
+      clienteA.toString(),
+      { abono: 70, desdePeriodo: anterior },
+      contadora,
+    );
+    expect(detalle.deudas.map((d) => d.monto)).toEqual([70, 70]);
+  });
+
+  it('arma un plan de pago en cuotas: solo figura vencida la cuota que no se cubrió a tiempo', async () => {
+    const anterior = sumarMeses(periodo, -1);
+    await service.guardar(clienteA.toString(), { abono: 900 }, contadora);
+    await service.generarDeudasManual(anterior, clienteA.toString(), contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    expect((await service.detalle(clienteA.toString(), contadora)).deudas[0].vencida).toBe(true);
+
+    const dia = (dias: number) =>
+      new Date(Date.now() + dias * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await expect(
+      service.guardarPlan(deudaId, { cuotas: [{ monto: 100, vencimiento: dia(10) }] }, contadora),
+    ).rejects.toThrow('tienen que sumar');
+
+    let detalle = await service.guardarPlan(
+      deudaId,
+      {
+        cuotas: [
+          { monto: 300, vencimiento: dia(10) },
+          { monto: 300, vencimiento: dia(40) },
+          { monto: 300, vencimiento: dia(70) },
+        ],
+      },
+      contadora,
+    );
+    // Con las cuotas al día deja de figurar vencida.
+    expect(detalle.deudas[0].vencida).toBe(false);
+    expect(detalle.deudas[0].plan.map((c) => c.estado)).toEqual([
+      'pendiente',
+      'pendiente',
+      'pendiente',
+    ]);
+
+    // Los pagos cubren las cuotas en orden.
+    detalle = await service.registrarPago(deudaId, { monto: 400 }, contadora);
+    expect(detalle.deudas[0].plan).toMatchObject([
+      { numero: 1, pagado: 300, estado: 'pagada' },
+      { numero: 2, pagado: 100, estado: 'parcial' },
+      { numero: 3, pagado: 0, estado: 'pendiente' },
+    ]);
+    expect((await service.listar(contadora)).clientes[0].enPlanDePago).toBe(true);
+
+    // Una cuota con fecha pasada y sin cubrir vuelve a dejarla vencida.
+    await deudaModel.updateOne({}, { $set: { 'plan.1.vencimiento': new Date(Date.now() - 1000) } });
+    expect((await service.detalle(clienteA.toString(), contadora)).deudas[0].vencida).toBe(true);
+
+    // Sin cuotas se quita el plan.
+    detalle = await service.guardarPlan(deudaId, { cuotas: [] }, contadora);
+    expect(detalle.deudas[0].plan).toEqual([]);
+  });
+
+  it('en un mes puntual se puede corregir el importe, sin bajar de lo ya pagado', async () => {
+    await service.guardar(clienteA.toString(), { abono: 100 }, contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    await service.registrarPago(deudaId, { monto: 60 }, contadora);
+
+    await expect(service.actualizarDeuda(deudaId, { monto: 50 }, contadora)).rejects.toThrow(
+      'no puede ser menor',
+    );
+    const detalle = await service.actualizarDeuda(deudaId, { monto: 60 }, contadora);
+    expect(detalle.deudas[0]).toMatchObject({ monto: 60, saldo: 0, estado: 'pagada' });
+    // El abono del cliente no cambia.
+    expect(detalle.abono).toBe(100);
   });
 
   it('la generación manual avisa si falta el abono, si ya existe o si el mes no empezó', async () => {
@@ -672,7 +876,9 @@ describe('FinanzasService (base en memoria)', () => {
 
     let detalle = await service.detalle(clienteA.toString(), contadora);
     // El plazo es siempre el del mes de la deuda, aunque se genere con el mes avanzado.
-    expect(new Date(detalle.deudas[0].fechaInicioPago!)).toEqual(plazoDePago(periodo, 1, 10).inicio);
+    expect(new Date(detalle.deudas[0].fechaInicioPago!)).toEqual(
+      plazoDePago(periodo, 1, 10).inicio,
+    );
     expect(new Date(detalle.deudas[0].fechaVencimiento!)).toEqual(plazoDePago(periodo, 1, 10).fin);
     await deudaModel.updateOne({}, { $set: { fechaVencimiento: new Date(Date.now() + 60000) } });
     detalle = await service.detalle(clienteA.toString(), contadora);

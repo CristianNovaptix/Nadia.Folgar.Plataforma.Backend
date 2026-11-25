@@ -17,7 +17,13 @@ import { User, UserDocument } from '../users/schemas/user.schema';
 import {
   ActualizarDeudaDto,
   AnularPagoDto,
+  EditarPagoDto,
+  GuardarClasificacionDto,
+  GuardarExtraDto,
+  GuardarFacturasDto,
+  FacturaHonorarioDto,
   GuardarHonorarioDto,
+  GuardarPlanDto,
   RegistrarPagoDto,
 } from './dto/finanzas.dto';
 import {
@@ -34,6 +40,7 @@ import {
 } from './periodos';
 import { AbonoCambio, AbonoCambioDocument } from './schemas/abono-cambio.schema';
 import {
+  CuotaPlan,
   DeudaHonorario,
   DeudaHonorarioDocument,
   EstadoDeuda,
@@ -41,6 +48,7 @@ import {
 } from './schemas/deuda-honorario.schema';
 import {
   AdelantoHonorario,
+  FacturaHonorario,
   HonorarioConfig,
   HonorarioConfigDocument,
 } from './schemas/honorario-config.schema';
@@ -73,14 +81,56 @@ export function estadoDe(monto: number, pagado: number): EstadoDeuda {
 
 /** Vencida = todavía debe algo y ya pasó su fecha de vencimiento. */
 export function estaVencida(
-  deuda: { monto: number; pagado: number; fechaVencimiento?: Date | null },
+  deuda: {
+    monto: number;
+    pagado: number;
+    fechaVencimiento?: Date | null;
+    plan?: CuotaPlan[];
+    planPagadoPrevio?: number;
+  },
   ahora: Date = new Date(),
 ): boolean {
-  return (
-    deuda.monto - deuda.pagado > 0 &&
-    !!deuda.fechaVencimiento &&
-    new Date(deuda.fechaVencimiento).getTime() < ahora.getTime()
-  );
+  if (deuda.monto - deuda.pagado <= 0) return false;
+  // Con plan de pago: solo está vencida si hay una cuota vencida que los pagos no cubren.
+  if (deuda.plan?.length) {
+    // Los pagos cubren las cuotas en orden: es exigible todo hasta la última cuota ya vencida.
+    const ultimaVencida = deuda.plan.reduce(
+      (ultima, c, i) => (new Date(c.vencimiento).getTime() < ahora.getTime() ? i : ultima),
+      -1,
+    );
+    const exigible = deuda.plan
+      .slice(0, ultimaVencida + 1)
+      .reduce((s, c) => s + c.monto, deuda.planPagadoPrevio ?? 0);
+    return deuda.pagado < redondear(exigible);
+  }
+  return !!deuda.fechaVencimiento && new Date(deuda.fechaVencimiento).getTime() < ahora.getTime();
+}
+
+/** Las cuotas del plan de pago con lo que ya se cubrió de cada una (los pagos las cubren en orden). */
+export function planDe(
+  deuda: { pagado: number; plan?: CuotaPlan[]; planPagadoPrevio?: number },
+  ahora: Date = new Date(),
+) {
+  let disponible = redondear(deuda.pagado - (deuda.planPagadoPrevio ?? 0));
+  return (deuda.plan ?? []).map((cuota, i) => {
+    const pagado = redondear(Math.max(0, Math.min(disponible, cuota.monto)));
+    disponible = redondear(disponible - pagado);
+    const vencida = pagado < cuota.monto && new Date(cuota.vencimiento).getTime() < ahora.getTime();
+    return {
+      numero: i + 1,
+      monto: cuota.monto,
+      vencimiento: cuota.vencimiento,
+      pagado,
+      estado:
+        pagado >= cuota.monto
+          ? 'pagada'
+          : vencida
+            ? 'vencida'
+            : pagado > 0
+              ? 'parcial'
+              : 'pendiente',
+    };
+  });
 }
 
 function fechaCorta(fecha: Date): string {
@@ -125,7 +175,13 @@ export function armarHistorialAbonos(cambios: CambioAbono[], hoy: Date = new Dat
 }
 
 type Ref = { _id: Types.ObjectId; nombre: string };
-type ClienteBasico = { _id: Types.ObjectId; nombre: string; cuit: string; activo?: boolean };
+type ClienteBasico = {
+  _id: Types.ObjectId;
+  nombre: string;
+  cuit: string;
+  activo?: boolean;
+  esporadico?: boolean;
+};
 type DeudaLean = DeudaHonorario & { _id: Types.ObjectId; createdAt?: Date };
 type ConfigLean = HonorarioConfig & { _id: Types.ObjectId };
 
@@ -144,6 +200,23 @@ function refDe(valor: unknown): { _id: string; nombre: string } | null {
     return { _id: ref._id.toString(), nombre: ref.nombre };
   }
   return null;
+}
+
+/**
+ * Las facturas en que se parte un honorario, con el importe de cada una. Vacío = una sola
+ * factura. Los centavos que sobran del redondeo van a la última, para que sumen el total.
+ */
+export function facturasDe(lista: FacturaHonorario[] | undefined, monto: number) {
+  const partes = lista ?? [];
+  let acumulado = 0;
+  return partes.map((parte, i) => {
+    const importe =
+      i === partes.length - 1
+        ? redondear(monto - acumulado)
+        : redondear((monto * parte.porcentaje) / 100);
+    acumulado = redondear(acumulado + importe);
+    return { facturador: refDe(parte.facturadorId), porcentaje: parte.porcentaje, importe };
+  });
 }
 
 @Injectable()
@@ -196,7 +269,7 @@ export class FinanzasService {
     if (!Types.ObjectId.isValid(clienteId)) throw new NotFoundException('Cliente no encontrado');
     const cliente = await this.clienteModel
       .findOne({ ...this.filtroClientes(user), _id: new Types.ObjectId(clienteId) })
-      .select('nombre cuit activo')
+      .select('nombre cuit activo esporadico')
       .lean<ClienteBasico>()
       .exec();
     if (!cliente) throw new NotFoundException('Cliente no encontrado');
@@ -245,7 +318,7 @@ export class FinanzasService {
     const periodo = periodoDe(new Date());
     const clientes = await this.clienteModel
       .find(this.filtroClientes(user))
-      .select('nombre cuit activo')
+      .select('nombre cuit activo esporadico')
       .sort({ nombre: 1 })
       .lean<ClienteBasico[]>()
       .exec();
@@ -255,6 +328,7 @@ export class FinanzasService {
       this.configModel
         .find({ estudioId, clienteId: { $in: ids } })
         .populate('facturadorId', 'nombre')
+        .populate('facturas.facturadorId', 'nombre')
         .lean<HonorarioConfig[]>()
         .exec(),
       this.deudaModel
@@ -263,7 +337,7 @@ export class FinanzasService {
           clienteId: { $in: ids },
           $or: [{ estado: { $ne: EstadoDeuda.PAGADA } }, { periodo }],
         })
-        .select('clienteId periodo monto pagado estado fechaVencimiento')
+        .select('clienteId periodo monto pagado estado fechaVencimiento plan planPagadoPrevio')
         .lean<DeudaLean[]>()
         .exec(),
     ]);
@@ -289,9 +363,14 @@ export class FinanzasService {
             nombre: cliente.nombre,
             cuit: cliente.cuit,
             activo: cliente.activo !== false,
+            esporadico: cliente.esporadico === true,
           },
           abono: config?.abono ?? 0,
           facturador: refDe(config?.facturadorId),
+          facturas: facturasDe(config?.facturas, config?.abono ?? 0),
+          clasificacion: config?.clasificacion ?? null,
+          /** Cambio de abono que todavía no empezó a correr. */
+          abonoProgramado: config?.abonoProgramado ?? null,
           diaEmision: config?.diaEmision ?? null,
           diaInicioPago: config?.diaInicioPago ?? DIA_INICIO_PAGO_DEFECTO,
           diaVencimiento: config?.diaVencimiento ?? DIA_VENCIMIENTO_DEFECTO,
@@ -303,6 +382,7 @@ export class FinanzasService {
             impagas.filter((d) => estaVencida(d)).reduce((s, d) => s + (d.monto - d.pagado), 0),
           ),
           periodosAdeudados: impagas.length,
+          enPlanDePago: impagas.some((d) => (d.plan?.length ?? 0) > 0),
           deudaActual: actual
             ? {
                 _id: actual._id.toString(),
@@ -329,6 +409,7 @@ export class FinanzasService {
       this.configModel
         .findOne(filtro)
         .populate('facturadorId', 'nombre')
+        .populate('facturas.facturadorId', 'nombre')
         .lean<HonorarioConfig>()
         .exec(),
       this.abonoModel.find(filtro).lean<CambioAbono[]>().exec(),
@@ -336,6 +417,7 @@ export class FinanzasService {
         .find(filtro)
         .sort({ periodo: -1 })
         .populate('facturadorId', 'nombre')
+        .populate('facturas.facturadorId', 'nombre')
         .lean<DeudaLean[]>()
         .exec(),
     ]);
@@ -347,9 +429,13 @@ export class FinanzasService {
         nombre: cliente.nombre,
         cuit: cliente.cuit,
         activo: cliente.activo !== false,
+        esporadico: cliente.esporadico === true,
       },
       abono: config?.abono ?? 0,
       facturador: refDe(config?.facturadorId),
+      facturas: facturasDe(config?.facturas, config?.abono ?? 0),
+      clasificacion: config?.clasificacion ?? null,
+      abonoProgramado: config?.abonoProgramado ?? null,
       diaEmision: config?.diaEmision ?? null,
       diaInicioPago: config?.diaInicioPago ?? DIA_INICIO_PAGO_DEFECTO,
       diaVencimiento: config?.diaVencimiento ?? DIA_VENCIMIENTO_DEFECTO,
@@ -369,6 +455,7 @@ export class FinanzasService {
           /** Mes para el que se pagó por adelantado; `null` = el próximo que se genere. */
           periodo: a.periodo ?? null,
           medio: a.medio,
+          banco: a.banco ?? null,
           nota: a.nota ?? null,
           registradoPorNombre: a.registradoPorNombre ?? null,
           anulado: Boolean(a.anulado),
@@ -381,6 +468,8 @@ export class FinanzasService {
         _id: d._id.toString(),
         periodo: d.periodo,
         monto: d.monto,
+        extra: d.extra ?? 0,
+        extraConcepto: d.extraConcepto ?? null,
         pagado: d.pagado,
         saldo: redondear(d.monto - d.pagado),
         estado: d.estado,
@@ -388,10 +477,12 @@ export class FinanzasService {
         fechaCompletada: d.fechaCompletada ?? null,
         generadaEn: d.createdAt ?? null,
         facturador: refDe(d.facturadorId),
+        facturas: facturasDe(d.facturas, d.monto),
         diaEmision: d.diaEmision ?? null,
         fechaInicioPago: d.fechaInicioPago ?? null,
         fechaVencimiento: d.fechaVencimiento ?? null,
         vencida: estaVencida(d),
+        plan: planDe(d),
         pagos: [...(d.pagos ?? [])]
           .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime())
           .map((p) => ({
@@ -399,9 +490,12 @@ export class FinanzasService {
             monto: p.monto,
             fecha: p.fecha,
             medio: p.medio,
+            banco: p.banco ?? null,
             nota: p.nota ?? null,
             registradoPorNombre: p.registradoPorNombre ?? null,
             registradoEn: p.registradoEn,
+            editadoPorNombre: p.editadoPorNombre ?? null,
+            editadoEn: p.editadoEn ?? null,
             anulado: Boolean(p.anulado),
             anuladoPorNombre: p.anuladoPorNombre ?? null,
             anuladoEn: p.anuladoEn ?? null,
@@ -413,11 +507,60 @@ export class FinanzasService {
 
   // ── Abono, quién factura y día de emisión ─────────────────────────────
 
+  /** Valida las partes en que se factura un honorario y las deja listas para guardar. */
+  private async resolverFacturas(facturas: FacturaHonorarioDto[]) {
+    const total = redondear(facturas.reduce((s, f) => s + f.porcentaje, 0));
+    if (total !== 100) {
+      throw new BadRequestException(`Los porcentajes tienen que sumar 100 (hoy suman ${total})`);
+    }
+    const personas = await this.userModel
+      .find({ _id: { $in: facturas.map((f) => f.facturadorId) }, clienteId: { $exists: false } })
+      .select('nombre')
+      .lean<Ref[]>()
+      .exec();
+    const nombreDe = new Map(personas.map((p) => [p._id.toString(), p.nombre]));
+    if (facturas.some((f) => !nombreDe.has(f.facturadorId))) {
+      throw new BadRequestException('Quien factura tiene que ser un integrante de Personal');
+    }
+    const partes = facturas.map((f) => ({
+      facturadorId: new Types.ObjectId(f.facturadorId),
+      porcentaje: f.porcentaje,
+    }));
+    return {
+      // Una sola parte = una sola factura: alcanza con quién factura.
+      cambio: { facturadorId: partes[0].facturadorId, facturas: partes.length > 1 ? partes : [] },
+      texto:
+        partes.length > 1
+          ? `se factura en ${partes.length} partes — ` +
+            facturas.map((f) => `${nombreDe.get(f.facturadorId)} ${f.porcentaje}%`).join(', ')
+          : `factura ${nombreDe.get(facturas[0].facturadorId)}`,
+      /** Para saber si cambió respecto de lo guardado. */
+      firma: facturas.map((f) => `${f.facturadorId}:${f.porcentaje}`).join('|'),
+    };
+  }
+
+  private firmaFacturas(actual?: { facturadorId?: unknown; facturas?: FacturaHonorario[] } | null) {
+    const idDe = (valor: unknown) =>
+      valor && typeof valor === 'object' && '_id' in valor
+        ? String((valor as { _id: unknown })._id)
+        : String(valor ?? '');
+    return actual?.facturas?.length
+      ? actual.facturas.map((f) => `${idDe(f.facturadorId)}:${f.porcentaje}`).join('|')
+      : actual?.facturadorId
+        ? `${idDe(actual.facturadorId)}:100`
+        : '';
+  }
+
   async guardar(clienteId: string, dto: GuardarHonorarioDto, user: AuthenticatedUser) {
     const cliente = await this.clienteAccesible(clienteId, user);
     const estudioId = new Types.ObjectId(user.estudioId);
     const filtro = { estudioId, clienteId: cliente._id };
     const abono = redondear(dto.abono);
+    const periodoActual = periodoDe(new Date());
+    const desde = dto.desdePeriodo ?? periodoActual;
+    if (Math.abs(mesesEntre(periodoActual, desde)) > 24) {
+      throw new BadRequestException('El mes elegido es demasiado lejano');
+    }
 
     let facturador: Ref | null = null;
     if (dto.facturadorId) {
@@ -430,18 +573,42 @@ export class FinanzasService {
         throw new BadRequestException('Quien factura tiene que ser un integrante de Personal');
       }
     }
+    const partes = dto.facturas?.length ? await this.resolverFacturas(dto.facturas) : null;
 
     const actual = await this.configModel.findOne(filtro).lean<HonorarioConfig>().exec();
-    const abonoAnterior = actual && actual.abono > 0 ? actual.abono : undefined;
+    const abonoVigente = actual?.abono ?? 0;
+    const abonoAnterior = abonoVigente > 0 ? abonoVigente : undefined;
     const ahora = new Date();
+    const cambioAbono = abono !== abonoVigente;
+    // Un mes que todavía no llegó: el abono de hoy sigue igual y el nuevo queda programado.
+    const programar = cambioAbono && desde > periodoActual;
 
-    const set: Record<string, unknown> = { abono };
+    const set: Record<string, unknown> = {};
     const unset: Record<string, 1> = {};
-    if (abono > 0 && abonoAnterior === undefined) set.abonoDesde = ahora;
-    if (abono === 0) unset.abonoDesde = 1;
-    if (dto.facturadorId !== undefined) {
+    if (programar) {
+      set.abonoProgramado = { monto: abono, desde };
+      // Para que la deuda de ese mes se genere sola aunque hoy no tenga abono.
+      if (abono > 0 && !actual?.abonoDesde) set.abonoDesde = ahora;
+    } else {
+      set.abono = abono;
+      // Guardar el abono vigente descarta un cambio programado que hubiera quedado.
+      unset.abonoProgramado = 1;
+      if (abono > 0 && abonoAnterior === undefined) set.abonoDesde = ahora;
+      if (abono === 0) unset.abonoDesde = 1;
+    }
+    if (partes) {
+      set.facturadorId = partes.cambio.facturadorId;
+      set.facturas = partes.cambio.facturas;
+    } else if (dto.facturadorId !== undefined) {
       if (facturador) set.facturadorId = facturador._id;
       else unset.facturadorId = 1;
+      // Elegir a una sola persona deja el honorario en una única factura.
+      set.facturas = [];
+    }
+    if (dto.clasificacion !== undefined) {
+      const clasificacion = dto.clasificacion?.trim();
+      if (clasificacion) set.clasificacion = clasificacion;
+      else unset.clasificacion = 1;
     }
     if (dto.diaEmision !== undefined) {
       if (dto.diaEmision) set.diaEmision = dto.diaEmision;
@@ -459,13 +626,32 @@ export class FinanzasService {
     await this.configModel
       .findOneAndUpdate(
         filtro,
-        { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        {
+          ...(Object.keys(set).length ? { $set: set } : {}),
+          ...(Object.keys(unset).length ? { $unset: unset } : {}),
+        },
         { upsert: true, new: true },
       )
       .exec();
 
-    const cambioAbono = (abonoAnterior ?? 0) !== abono;
-    if (cambioAbono) {
+    if (programar) {
+      const yaEstaba =
+        actual?.abonoProgramado?.monto === abono && actual?.abonoProgramado?.desde === desde;
+      if (!yaEstaba) {
+        await this.historial.registrar(
+          cliente._id,
+          estudioId,
+          {
+            tipo: EVENTO_FINANZAS.ABONO,
+            descripcion:
+              `Desde ${nombrePeriodo(desde)} el abono mensual de honorarios pasa ` +
+              (abonoAnterior === undefined ? '' : `de ${pesos(abonoAnterior)} `) +
+              `a ${pesos(abono)}`,
+          },
+          user.userId,
+        );
+      }
+    } else if (cambioAbono) {
       await this.abonoModel.create({
         ...filtro,
         montoAnterior: abonoAnterior,
@@ -480,20 +666,39 @@ export class FinanzasService {
         {
           tipo: EVENTO_FINANZAS.ABONO,
           descripcion:
-            abonoAnterior === undefined
+            (abonoAnterior === undefined
               ? `Se cargó el abono mensual de honorarios: ${pesos(abono)}`
-              : `Se cambió el abono mensual de honorarios de ${pesos(abonoAnterior)} a ${pesos(abono)}`,
+              : `Se cambió el abono mensual de honorarios de ${pesos(abonoAnterior)} a ${pesos(abono)}`) +
+            (desde < periodoActual ? ` (corre desde ${nombrePeriodo(desde)})` : ''),
         },
         user.userId,
       );
+      // El abono nuevo vale para los meses elegidos que todavía no estén pagados enteros.
+      if (abono > 0) await this.actualizarDeudasDesde(cliente, estudioId, abono, desde, user);
     }
 
     const otros: string[] = [];
-    if (
+    if (partes) {
+      if (partes.firma !== this.firmaFacturas(actual)) otros.push(partes.texto);
+      // Vale desde el mes en curso.
+      await this.deudaModel
+        .updateOne({ ...filtro, periodo: periodoActual }, { $set: partes.cambio })
+        .exec();
+    } else if (
       dto.facturadorId !== undefined &&
       (actual?.facturadorId?.toString() ?? null) !== (facturador?._id.toString() ?? null)
     ) {
       otros.push(facturador ? `factura ${facturador.nombre}` : 'sin nadie que facture');
+    }
+    if (
+      dto.clasificacion !== undefined &&
+      (actual?.clasificacion ?? '') !== (dto.clasificacion?.trim() ?? '')
+    ) {
+      otros.push(
+        dto.clasificacion?.trim()
+          ? `clasificación "${dto.clasificacion.trim()}"`
+          : 'sin clasificación',
+      );
     }
     if (dto.diaEmision !== undefined && (actual?.diaEmision ?? null) !== (dto.diaEmision ?? null)) {
       otros.push(
@@ -524,6 +729,139 @@ export class FinanzasService {
     return this.detalle(cliente._id.toString(), user);
   }
 
+  /**
+   * Lleva al abono nuevo las deudas desde el mes elegido que todavía no estén pagadas enteras.
+   * No toca las ya pagadas, las que ya tienen pagado más que el abono nuevo ni las que están
+   * en plan de pago (sus cuotas se armaron sobre el importe anterior).
+   */
+  private async actualizarDeudasDesde(
+    cliente: ClienteBasico,
+    estudioId: Types.ObjectId,
+    abono: number,
+    desde: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    const deudas = await this.deudaModel
+      .find({
+        estudioId,
+        clienteId: cliente._id,
+        periodo: { $gte: desde },
+        estado: { $ne: EstadoDeuda.PAGADA },
+      })
+      .sort({ periodo: 1 })
+      .lean<DeudaLean[]>()
+      .exec();
+    for (const deuda of deudas) {
+      // El extra del mes se conserva: el importe nuevo es el abono más ese extra.
+      const monto = redondear(abono + (deuda.extra ?? 0));
+      if (deuda.monto === monto || deuda.pagado > monto || deuda.plan?.length) continue;
+      const estado = estadoDe(monto, deuda.pagado);
+      const hecho = await this.deudaModel
+        .updateOne(
+          { _id: deuda._id, pagado: deuda.pagado },
+          {
+            $set: {
+              monto,
+              estado,
+              ...(estado === EstadoDeuda.PAGADA ? { fechaCompletada: new Date() } : {}),
+            },
+          },
+        )
+        .exec();
+      if (hecho.modifiedCount === 0) continue;
+      await this.historial.registrar(
+        cliente._id,
+        estudioId,
+        {
+          tipo: EVENTO_FINANZAS.DEUDA,
+          descripcion:
+            `El honorario de ${nombrePeriodo(deuda.periodo)} pasó de ${pesos(deuda.monto)} a ${pesos(monto)} ` +
+            'por el cambio de abono',
+        },
+        user.userId,
+      );
+    }
+  }
+
+  /**
+   * En cuántas facturas se parte el honorario del cliente: quién emite cada una y con qué
+   * porcentaje. El honorario sigue siendo uno solo. Vale desde el mes en curso. Lo puede
+   * cambiar quien ve los honorarios de ese cliente (contador o colaborador a cargo).
+   */
+  async guardarFacturas(clienteId: string, dto: GuardarFacturasDto, user: AuthenticatedUser) {
+    const cliente = await this.clienteAccesible(clienteId, user);
+    const estudioId = new Types.ObjectId(user.estudioId);
+    const partes = await this.resolverFacturas(dto.facturas);
+    await this.configModel
+      .updateOne(
+        { estudioId, clienteId: cliente._id },
+        { $set: partes.cambio, $setOnInsert: { abono: 0 } },
+        { upsert: true },
+      )
+      .exec();
+    await this.deudaModel
+      .updateOne(
+        { estudioId, clienteId: cliente._id, periodo: periodoDe(new Date()) },
+        { $set: partes.cambio },
+      )
+      .exec();
+    await this.historial.registrar(
+      cliente._id,
+      estudioId,
+      { tipo: EVENTO_FINANZAS.CONFIG, descripcion: `Honorarios: ${partes.texto}` },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
+  }
+
+  /** Clasificación del honorario, sin tocar nada más (se puede cambiar al registrar un pago). */
+  async guardarClasificacion(
+    clienteId: string,
+    dto: GuardarClasificacionDto,
+    user: AuthenticatedUser,
+  ) {
+    const cliente = await this.clienteAccesible(clienteId, user);
+    const estudioId = new Types.ObjectId(user.estudioId);
+    const clasificacion = dto.clasificacion?.trim() || null;
+    await this.configModel
+      .updateOne(
+        { estudioId, clienteId: cliente._id },
+        {
+          ...(clasificacion ? { $set: { clasificacion } } : { $unset: { clasificacion: 1 } }),
+          $setOnInsert: { abono: 0 },
+        },
+        { upsert: true },
+      )
+      .exec();
+    await this.historial.registrar(
+      cliente._id,
+      estudioId,
+      {
+        tipo: EVENTO_FINANZAS.CONFIG,
+        descripcion: clasificacion
+          ? `Honorarios: clasificación "${clasificacion}"`
+          : 'Honorarios: sin clasificación',
+      },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
+  }
+
+  /**
+   * Extra de un mes: el importe del mes pasa a ser su honorario más el extra nuevo.
+   * Lo puede cargar quien registra pagos de ese cliente.
+   */
+  async guardarExtra(deudaId: string, dto: GuardarExtraDto, user: AuthenticatedUser) {
+    const { deuda } = await this.deudaAccesible(deudaId, user);
+    const extra = redondear(dto.extra);
+    const monto = redondear(deuda.monto - (deuda.extra ?? 0) + extra);
+    return this.actualizarDeuda(
+      deudaId,
+      { monto, extra, extraConcepto: dto.extraConcepto ?? deuda.extraConcepto ?? '' },
+      user,
+    );
+  }
+
   // ── Deuda mensual ─────────────────────────────────────────────────────
 
   /**
@@ -543,7 +881,10 @@ export class FinanzasService {
       usuarioId?: string;
     },
   ): Promise<{ creadas: number; yaExistian: number }> {
-    const filtroConfig: FilterQuery<HonorarioConfigDocument> = { abono: { $gt: 0 } };
+    // Con abono, o con un abono programado que puede empezar a correr este mes.
+    const filtroConfig: FilterQuery<HonorarioConfigDocument> = {
+      $or: [{ abono: { $gt: 0 } }, { 'abonoProgramado.monto': { $gt: 0 } }],
+    };
     if (opciones.estudioId) filtroConfig.estudioId = opciones.estudioId;
     if (opciones.clienteId) filtroConfig.clienteId = opciones.clienteId;
     if (opciones.soloConAbonoPrevio) filtroConfig.abonoDesde = { $lt: inicioDePeriodo(periodo) };
@@ -582,6 +923,25 @@ export class FinanzasService {
     for (const config of configs) {
       const clave = config.clienteId.toString();
       if (!esActivo.has(clave)) continue;
+      // Llegó el mes desde el que corre el abono programado: pasa a ser el abono vigente.
+      if (config.abonoProgramado && periodo >= config.abonoProgramado.desde) {
+        const anterior = config.abono;
+        config.abono = config.abonoProgramado.monto;
+        await this.configModel
+          .updateOne(
+            { _id: config._id },
+            { $set: { abono: config.abono }, $unset: { abonoProgramado: 1 } },
+          )
+          .exec();
+        await this.abonoModel.create({
+          estudioId: config.estudioId,
+          clienteId: config.clienteId,
+          montoAnterior: anterior > 0 ? anterior : undefined,
+          montoNuevo: config.abono,
+          fecha: new Date(),
+        });
+      }
+      if (config.abono <= 0) continue;
       if (yaTiene.has(clave)) {
         yaExistian += 1;
         continue;
@@ -597,6 +957,7 @@ export class FinanzasService {
           estado: EstadoDeuda.PENDIENTE,
           pagos: [],
           facturadorId: config.facturadorId,
+          facturas: config.facturas ?? [],
           diaEmision: config.diaEmision,
           fechaInicioPago: plazo(config).inicio,
           fechaVencimiento: plazo(config).fin,
@@ -631,9 +992,7 @@ export class FinanzasService {
   private async aplicarAdelantos(config: ConfigLean, deuda: DeudaLean): Promise<void> {
     const adelantos = [...(config.adelantos ?? [])]
       // Lo pagado para un mes puntual no se gasta en meses anteriores a ese.
-      .filter(
-        (a) => !a.anulado && a.disponible > 0 && (!a.periodo || a.periodo <= deuda.periodo),
-      )
+      .filter((a) => !a.anulado && a.disponible > 0 && (!a.periodo || a.periodo <= deuda.periodo))
       .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
     let pagado = deuda.pagado;
     for (const adelanto of adelantos) {
@@ -646,7 +1005,11 @@ export class FinanzasService {
           {
             _id: config._id,
             adelantos: {
-              $elemMatch: { _id: adelanto._id, disponible: adelanto.disponible, anulado: { $ne: true } },
+              $elemMatch: {
+                _id: adelanto._id,
+                disponible: adelanto.disponible,
+                anulado: { $ne: true },
+              },
             },
           },
           { $set: { 'adelantos.$.disponible': redondear(adelanto.disponible - parte) } },
@@ -660,6 +1023,7 @@ export class FinanzasService {
           {
             fecha: new Date(adelanto.fecha),
             medio: (adelanto.medio as MedioPago) ?? MedioPago.TRANSFERENCIA,
+            banco: adelanto.banco,
             nota:
               `Pago adelantado del ${fechaCorta(new Date(adelanto.fecha))}` +
               (adelanto.nota ? ` — ${adelanto.nota}` : ''),
@@ -749,7 +1113,56 @@ export class FinanzasService {
     const unset: Record<string, 1> = {};
     const cambios: string[] = [];
 
-    if (dto.facturadorId !== undefined) {
+    if (dto.monto !== undefined && redondear(dto.monto) !== deuda.monto) {
+      const monto = redondear(dto.monto);
+      if (monto < deuda.pagado) {
+        throw new BadRequestException(
+          `El importe no puede ser menor a lo que ya pagó de ese mes (${pesos(deuda.pagado)})`,
+        );
+      }
+      if (deuda.plan?.length) {
+        throw new BadRequestException(
+          'Ese mes está en plan de pago: quitá el plan antes de cambiar el importe',
+        );
+      }
+      const estado = estadoDe(monto, deuda.pagado);
+      set.monto = monto;
+      set.estado = estado;
+      if (estado === EstadoDeuda.PAGADA) set.fechaCompletada = new Date();
+      else unset.fechaCompletada = 1;
+      // Si lo único que cambió es el extra, el honorario del mes sigue igual: no se anota como cambio de importe.
+      const baseAntes = redondear(deuda.monto - (deuda.extra ?? 0));
+      const baseAhora = redondear(monto - (dto.extra ?? deuda.extra ?? 0));
+      if (baseAntes !== baseAhora) {
+        cambios.push(`el honorario del mes pasa de ${pesos(baseAntes)} a ${pesos(baseAhora)}`);
+      }
+    }
+
+    if (dto.extra !== undefined || dto.extraConcepto !== undefined) {
+      const extra = redondear(dto.extra ?? deuda.extra ?? 0);
+      const total = redondear(dto.monto ?? deuda.monto);
+      if (extra > total) {
+        throw new BadRequestException('El extra no puede ser mayor al importe total del mes');
+      }
+      const concepto = extra > 0 ? (dto.extraConcepto ?? deuda.extraConcepto ?? '').trim() : '';
+      if (extra !== (deuda.extra ?? 0) || concepto !== (deuda.extraConcepto ?? '')) {
+        set.extra = extra;
+        if (concepto) set.extraConcepto = concepto;
+        else unset.extraConcepto = 1;
+        cambios.push(
+          extra > 0 ? `extra de ${pesos(extra)}${concepto ? ` (${concepto})` : ''}` : 'sin extra',
+        );
+      }
+    }
+
+    if (dto.facturas?.length) {
+      const partes = await this.resolverFacturas(dto.facturas);
+      if (partes.firma !== this.firmaFacturas(deuda)) {
+        set.facturadorId = partes.cambio.facturadorId;
+        set.facturas = partes.cambio.facturas;
+        cambios.push(partes.texto);
+      }
+    } else if (dto.facturadorId !== undefined) {
       let facturador: Ref | null = null;
       if (dto.facturadorId) {
         facturador = await this.userModel
@@ -764,6 +1177,7 @@ export class FinanzasService {
       if ((deuda.facturadorId?.toString() ?? null) !== (facturador?._id.toString() ?? null)) {
         if (facturador) set.facturadorId = facturador._id;
         else unset.facturadorId = 1;
+        set.facturas = [];
         cambios.push(facturador ? `la factura ${facturador.nombre}` : 'sin nadie que la facture');
       }
     }
@@ -806,6 +1220,82 @@ export class FinanzasService {
     return this.detalle(cliente._id.toString(), user);
   }
 
+  /**
+   * Plan de pago de un mes: lo que falta cobrar se divide en cuotas con su fecha. Los pagos
+   * se siguen cargando igual y van cubriendo las cuotas en orden. Sin cuotas = se quita el plan.
+   */
+  async guardarPlan(deudaId: string, dto: GuardarPlanDto, user: AuthenticatedUser) {
+    const { deuda, cliente } = await this.deudaAccesible(deudaId, user);
+    const mes = nombrePeriodo(deuda.periodo);
+
+    if (dto.cuotas.length === 0) {
+      if (deuda.plan?.length) {
+        await this.deudaModel
+          .updateOne({ _id: deuda._id }, { $set: { plan: [] }, $unset: { planPagadoPrevio: 1 } })
+          .exec();
+        await this.historial.registrar(
+          cliente._id,
+          deuda.estudioId,
+          {
+            tipo: EVENTO_FINANZAS.CONFIG,
+            descripcion: `Honorarios de ${mes}: se quitó el plan de pago`,
+          },
+          user.userId,
+        );
+      }
+      return this.detalle(cliente._id.toString(), user);
+    }
+
+    const saldo = redondear(deuda.monto - deuda.pagado);
+    if (saldo <= 0) throw new BadRequestException('Ese mes ya está pagado');
+    const total = redondear(dto.cuotas.reduce((s, c) => s + c.monto, 0));
+    if (total !== saldo) {
+      throw new BadRequestException(
+        `Las cuotas tienen que sumar lo que falta cobrar de ese mes (${pesos(saldo)}); hoy suman ${pesos(total)}`,
+      );
+    }
+    const cuotas = dto.cuotas.map((c) => ({
+      monto: redondear(c.monto),
+      vencimiento: new Date(`${c.vencimiento}T23:59:59-03:00`),
+    }));
+    if (cuotas.some((c) => Number.isNaN(c.vencimiento.getTime()))) {
+      throw new BadRequestException('Fecha de cuota inválida');
+    }
+    if (
+      cuotas.some((c, i) => i > 0 && c.vencimiento.getTime() <= cuotas[i - 1].vencimiento.getTime())
+    ) {
+      throw new BadRequestException(
+        'Las fechas de las cuotas tienen que ir de la más cercana a la más lejana',
+      );
+    }
+
+    // El filtro por `pagado` evita armar el plan sobre un saldo que cambió recién.
+    const hecho = await this.deudaModel
+      .updateOne(
+        { _id: deuda._id, pagado: deuda.pagado },
+        { $set: { plan: cuotas, planPagadoPrevio: deuda.pagado } },
+      )
+      .exec();
+    if (hecho.matchedCount === 0) {
+      throw new ConflictException(
+        'Esta deuda cambió recién. Actualizá la pantalla y probá de nuevo.',
+      );
+    }
+    await this.historial.registrar(
+      cliente._id,
+      deuda.estudioId,
+      {
+        tipo: EVENTO_FINANZAS.CONFIG,
+        descripcion:
+          `Honorarios de ${mes}: plan de pago de ${pesos(saldo)} en ${cuotas.length} ` +
+          `${cuotas.length === 1 ? 'cuota' : 'cuotas'} — ` +
+          cuotas.map((c) => `${pesos(c.monto)} al ${fechaCorta(c.vencimiento)}`).join(', '),
+      },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
+  }
+
   // ── Pagos ─────────────────────────────────────────────────────────────
 
   async registrarPago(deudaId: string, dto: RegistrarPagoDto, user: AuthenticatedUser) {
@@ -828,7 +1318,7 @@ export class FinanzasService {
     await this.imputar(
       deuda,
       monto,
-      { fecha, medio: dto.medio ?? MedioPago.TRANSFERENCIA, nota: dto.nota },
+      { fecha, medio: dto.medio ?? MedioPago.TRANSFERENCIA, banco: dto.banco, nota: dto.nota },
       { id: new Types.ObjectId(user.userId), nombre: await this.nombreUsuario(user.userId) },
     );
     return this.detalle(cliente._id.toString(), user);
@@ -838,7 +1328,7 @@ export class FinanzasService {
   private async imputar(
     deuda: DeudaLean,
     monto: number,
-    datos: { fecha: Date; medio: MedioPago; nota?: string },
+    datos: { fecha: Date; medio: MedioPago; banco?: string; nota?: string },
     quien: { id?: Types.ObjectId; nombre?: string },
   ): Promise<number> {
     const pagado = redondear(deuda.pagado + monto);
@@ -856,6 +1346,7 @@ export class FinanzasService {
               monto,
               fecha: datos.fecha,
               medio: datos.medio,
+              banco: datos.banco?.trim() || undefined,
               nota: datos.nota?.trim() || undefined,
               registradoPor: quien.id,
               registradoPorNombre: quien.nombre,
@@ -939,7 +1430,7 @@ export class FinanzasService {
       if (resto <= 0) break;
       const parte = redondear(Math.min(resto, deuda.monto - deuda.pagado));
       if (parte <= 0) continue;
-      await this.imputar(deuda, parte, { fecha, medio, nota: dto.nota }, quien);
+      await this.imputar(deuda, parte, { fecha, medio, banco: dto.banco, nota: dto.nota }, quien);
       resto = redondear(resto - parte);
     }
 
@@ -956,6 +1447,7 @@ export class FinanzasService {
                 fecha,
                 ...(periodoAdelanto ? { periodo: periodoAdelanto } : {}),
                 medio,
+                banco: dto.banco?.trim() || undefined,
                 nota: dto.nota?.trim() || undefined,
                 registradoPor: quien.id,
                 registradoPorNombre: quien.nombre,
@@ -1026,7 +1518,9 @@ export class FinanzasService {
       )
       .exec();
     if (hecho.modifiedCount === 0) {
-      throw new ConflictException('Ese pago cambió recién. Actualizá la pantalla y probá de nuevo.');
+      throw new ConflictException(
+        'Ese pago cambió recién. Actualizá la pantalla y probá de nuevo.',
+      );
     }
     await this.historial.registrar(
       cliente._id,
@@ -1036,6 +1530,95 @@ export class FinanzasService {
         descripcion:
           `Se anuló un pago adelantado de honorarios (${pesos(adelanto.disponible)} sin usar). ` +
           `Motivo: ${dto.motivo.trim()}`,
+      },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
+  }
+
+  /**
+   * Corrige un pago ya cargado (importe, medio, fecha o nota) sin tener que anularlo y
+   * volver a cargarlo. Qué se cambió queda en el historial del cliente.
+   */
+  async editarPago(deudaId: string, pagoId: string, dto: EditarPagoDto, user: AuthenticatedUser) {
+    const { deuda, cliente } = await this.deudaAccesible(deudaId, user);
+    const pago = (deuda.pagos ?? []).find((p) => p._id.toString() === pagoId);
+    if (!pago) throw new NotFoundException('Pago no encontrado');
+    if (pago.anulado) throw new BadRequestException('Ese pago está anulado: no se puede corregir');
+
+    const set: Record<string, unknown> = {};
+    const cambios: string[] = [];
+    let pagado = deuda.pagado;
+
+    if (dto.monto !== undefined && redondear(dto.monto) !== pago.monto) {
+      const monto = redondear(dto.monto);
+      pagado = redondear(deuda.pagado - pago.monto + monto);
+      if (pagado > deuda.monto) {
+        throw new BadRequestException(
+          `Con ese importe lo pagado (${pesos(pagado)}) supera el honorario de ese mes (${pesos(deuda.monto)})`,
+        );
+      }
+      set['pagos.$.monto'] = monto;
+      cambios.push(`importe de ${pesos(pago.monto)} a ${pesos(monto)}`);
+    }
+    if (dto.medio !== undefined && dto.medio !== pago.medio) {
+      set['pagos.$.medio'] = dto.medio;
+      cambios.push(`medio de ${MEDIO_LABEL[pago.medio] ?? pago.medio} a ${MEDIO_LABEL[dto.medio]}`);
+    }
+    if (dto.fecha !== undefined) {
+      const fecha = fechaDePago(dto.fecha);
+      if (Number.isNaN(fecha.getTime())) throw new BadRequestException('Fecha de pago inválida');
+      if (fecha.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        throw new BadRequestException('La fecha del pago no puede ser futura');
+      }
+      if (fechaCorta(fecha) !== fechaCorta(new Date(pago.fecha))) {
+        set['pagos.$.fecha'] = fecha;
+        cambios.push(`fecha del ${fechaCorta(new Date(pago.fecha))} al ${fechaCorta(fecha)}`);
+      }
+    }
+    if (dto.banco !== undefined && dto.banco.trim() !== (pago.banco ?? '')) {
+      set['pagos.$.banco'] = dto.banco.trim();
+      cambios.push(dto.banco.trim() ? `banco a ${dto.banco.trim()}` : 'banco');
+    }
+    if (dto.nota !== undefined && dto.nota.trim() !== (pago.nota ?? '')) {
+      set['pagos.$.nota'] = dto.nota.trim();
+      cambios.push('nota');
+    }
+    if (cambios.length === 0) return this.detalle(cliente._id.toString(), user);
+
+    const estado = estadoDe(deuda.monto, pagado);
+    const ahora = new Date();
+    const eraPagada = deuda.estado === EstadoDeuda.PAGADA;
+    const actualizada = await this.deudaModel
+      .findOneAndUpdate(
+        { _id: deuda._id, pagado: deuda.pagado, 'pagos._id': pago._id },
+        {
+          $set: {
+            ...set,
+            'pagos.$.editadoPorNombre': await this.nombreUsuario(user.userId),
+            'pagos.$.editadoEn': ahora,
+            pagado,
+            estado,
+            ...(estado === EstadoDeuda.PAGADA && !eraPagada ? { fechaCompletada: ahora } : {}),
+          },
+          ...(estado !== EstadoDeuda.PAGADA ? { $unset: { fechaCompletada: 1 } } : {}),
+        },
+        { new: true },
+      )
+      .exec();
+    if (!actualizada) {
+      throw new ConflictException(
+        'Esta deuda cambió recién. Actualizá la pantalla y probá de nuevo.',
+      );
+    }
+    await this.historial.registrar(
+      cliente._id,
+      deuda.estudioId,
+      {
+        tipo: EVENTO_FINANZAS.PAGO,
+        descripcion:
+          `Se corrigió un pago de honorarios de ${nombrePeriodo(deuda.periodo)}: ` +
+          cambios.join(', '),
       },
       user.userId,
     );
@@ -1099,12 +1682,13 @@ export class FinanzasService {
     const [clientes, configs, deudas] = await Promise.all([
       this.clienteModel
         .find({ estudioId, enPapelera: { $ne: true } })
-        .select('nombre cuit activo')
+        .select('nombre cuit activo esporadico')
         .lean<ClienteBasico[]>()
         .exec(),
       this.configModel
         .find({ estudioId })
         .populate('facturadorId', 'nombre')
+        .populate('facturas.facturadorId', 'nombre')
         .lean<HonorarioConfig[]>()
         .exec(),
       this.deudaModel.find({ estudioId }).lean<DeudaLean[]>().exec(),
@@ -1125,16 +1709,22 @@ export class FinanzasService {
       { nombre: string; clientes: number; abonoTotal: number }
     >();
     for (const config of configsActivas) {
-      const ref = refDe(config.facturadorId);
-      const clave = ref?._id ?? 'sin';
-      const fila = porFacturador.get(clave) ?? {
-        nombre: ref?.nombre ?? 'Sin asignar',
-        clientes: 0,
-        abonoTotal: 0,
-      };
-      fila.clientes += 1;
-      fila.abonoTotal = redondear(fila.abonoTotal + config.abono);
-      porFacturador.set(clave, fila);
+      // Con el honorario partido en varias facturas, a cada quien le toca su parte.
+      const partes = facturasDe(config.facturas, config.abono);
+      const reparto = partes.length
+        ? partes.map((p) => ({ ref: p.facturador, importe: p.importe }))
+        : [{ ref: refDe(config.facturadorId), importe: config.abono }];
+      for (const { ref, importe } of reparto) {
+        const clave = ref?._id ?? 'sin';
+        const fila = porFacturador.get(clave) ?? {
+          nombre: ref?.nombre ?? 'Sin asignar',
+          clientes: 0,
+          abonoTotal: 0,
+        };
+        fila.clientes += 1;
+        fila.abonoTotal = redondear(fila.abonoTotal + importe);
+        porFacturador.set(clave, fila);
+      }
     }
 
     // Deudas: las de clientes en la papelera no cuentan.
@@ -1245,7 +1835,9 @@ export class FinanzasService {
       const fila = evolucion.get(m)!;
       return fila.generado > 0 || fila.cobrado > 0;
     });
-    const mesesConDatos = meses.slice(conDatos.length ? meses.indexOf(conDatos[0]) : meses.length - 1);
+    const mesesConDatos = meses.slice(
+      conDatos.length ? meses.indexOf(conDatos[0]) : meses.length - 1,
+    );
 
     const deudores = [...saldoPorCliente.entries()]
       .map(([clienteId, v]) => ({
@@ -1296,7 +1888,13 @@ export class FinanzasService {
             nombre: cliente.nombre,
             activo: cliente.activo !== false,
             abono: config?.abono ?? 0,
-            facturador: refDe(config?.facturadorId)?.nombre ?? null,
+            esporadico: cliente.esporadico === true,
+            clasificacion: config?.clasificacion ?? null,
+            facturador: config?.facturas?.length
+              ? facturasDe(config.facturas, config.abono)
+                  .map((p) => `${p.facturador?.nombre ?? 'Sin asignar'} ${p.porcentaje}%`)
+                  .join(' + ')
+              : (refDe(config?.facturadorId)?.nombre ?? null),
             saldo: saldoPorCliente.get(clave)?.saldo ?? 0,
             saldoAFavor: saldoAFavorDe(config),
             saldoVencido: vencidoPorCliente.get(clave) ?? 0,

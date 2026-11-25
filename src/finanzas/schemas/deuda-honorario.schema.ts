@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { baseSchemaOptions } from '../../common/database/base-schema.options';
+import { FacturaHonorario, FacturaHonorarioSchema } from './honorario-config.schema';
 
 export type DeudaHonorarioDocument = HydratedDocument<DeudaHonorario>;
 
@@ -36,6 +37,10 @@ export class PagoHonorario {
   @Prop({ type: String, enum: MedioPago, default: MedioPago.TRANSFERENCIA })
   medio: MedioPago;
 
+  /** A qué banco se transfirió. */
+  @Prop({ trim: true })
+  banco?: string;
+
   @Prop({ trim: true })
   nota?: string;
 
@@ -60,12 +65,31 @@ export class PagoHonorario {
   @Prop({ trim: true })
   motivoAnulacion?: string;
 
+  /** Última corrección del importe, el medio o la fecha (el detalle queda en el historial del cliente). */
+  @Prop({ trim: true })
+  editadoPorNombre?: string;
+
+  @Prop()
+  editadoEn?: Date;
+
   /** Cuándo se cargó el pago en la plataforma. */
   @Prop({ required: true })
   registradoEn: Date;
 }
 
 export const PagoHonorarioSchema = SchemaFactory.createForClass(PagoHonorario);
+
+/** Una cuota de un plan de pago: cuánto y hasta cuándo. */
+@Schema({ _id: false })
+export class CuotaPlan {
+  @Prop({ required: true, min: 0.01 })
+  monto: number;
+
+  @Prop({ required: true })
+  vencimiento: Date;
+}
+
+export const CuotaPlanSchema = SchemaFactory.createForClass(CuotaPlan);
 
 /**
  * Lo que un cliente debe de honorarios por un mes. Se genera sola el día 1
@@ -83,6 +107,16 @@ export class DeudaHonorario {
 
   @Prop({ required: true, min: 0 })
   monto: number;
+
+  /**
+   * Extra de este mes: trabajo aparte del abono que se cobra junto con el honorario.
+   * Ya está incluido en `monto` (monto = honorario del mes + extra).
+   */
+  @Prop({ min: 0, default: 0 })
+  extra: number;
+
+  @Prop({ trim: true })
+  extraConcepto?: string;
 
   /** Suma de los pagos no anulados. */
   @Prop({ required: true, min: 0, default: 0 })
@@ -115,6 +149,22 @@ export class DeudaHonorario {
 
   @Prop({ min: 1, max: 31 })
   diaEmision?: number;
+
+  /** En cuántas facturas se parte el honorario de este mes (ver `HonorarioConfig.facturas`). */
+  @Prop({ type: [FacturaHonorarioSchema], default: [] })
+  facturas: FacturaHonorario[];
+
+  /**
+   * Plan de pago: lo que faltaba cobrar de este mes, dividido en cuotas con su fecha. Los
+   * pagos se siguen cargando contra la deuda y van cubriendo las cuotas en orden. Con plan,
+   * la deuda solo figura vencida si hay una cuota vencida sin cubrir.
+   */
+  @Prop({ type: [CuotaPlanSchema], default: [] })
+  plan: CuotaPlan[];
+
+  /** Cuánto llevaba pagado la deuda cuando se armó el plan (las cuotas cubren el resto). */
+  @Prop({ min: 0 })
+  planPagadoPrevio?: number;
 
   /** `automatica` = la generó el sistema el día 1; `manual` = alguien la generó con el botón. */
   @Prop({ type: String, enum: ['automatica', 'manual'], default: 'automatica' })

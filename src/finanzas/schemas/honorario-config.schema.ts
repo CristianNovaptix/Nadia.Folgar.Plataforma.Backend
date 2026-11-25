@@ -33,6 +33,9 @@ export class AdelantoHonorario {
   medio: string;
 
   @Prop({ trim: true })
+  banco?: string;
+
+  @Prop({ trim: true })
   nota?: string;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
@@ -64,6 +67,22 @@ export class AdelantoHonorario {
 export const AdelantoHonorarioSchema = SchemaFactory.createForClass(AdelantoHonorario);
 
 /**
+ * Una de las facturas en que se parte el honorario de un cliente: quién la emite y qué
+ * porcentaje del total le toca. El honorario sigue siendo uno solo (una deuda por mes);
+ * esto solo dice cómo se factura.
+ */
+@Schema({ _id: false })
+export class FacturaHonorario {
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User', required: true })
+  facturadorId: Types.ObjectId;
+
+  @Prop({ required: true, min: 0.01, max: 100 })
+  porcentaje: number;
+}
+
+export const FacturaHonorarioSchema = SchemaFactory.createForClass(FacturaHonorario);
+
+/**
  * Cuánto se le cobra por mes a un cliente ("abono"), quién le factura y qué
  * día del mes se emite la factura. Una sola por cliente. El abono vale para
  * todos los meses siguientes hasta que se vuelva a editar; cada cambio queda
@@ -88,6 +107,25 @@ export class HonorarioConfig {
   /** Integrante de Personal que le factura a este cliente. */
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
   facturadorId?: Types.ObjectId;
+
+  /**
+   * Cuando el honorario se factura en dos o más partes: quién emite cada una y con qué
+   * porcentaje (suman 100). Vacío = una sola factura, la de `facturadorId`. Con partes
+   * cargadas, `facturadorId` es quien emite la primera.
+   */
+  @Prop({ type: [FacturaHonorarioSchema], default: [] })
+  facturas: FacturaHonorario[];
+
+  /** Por qué concepto se cobra el honorario (texto libre, con sugerencias en pantalla). */
+  @Prop({ trim: true })
+  clasificacion?: string;
+
+  /**
+   * Cambio de abono que todavía no empezó a correr: desde el mes `desde` ("AAAA-MM") el
+   * abono pasa a `monto`. Se aplica solo al generarse la deuda de ese mes.
+   */
+  @Prop({ type: { monto: Number, desde: String, _id: false } })
+  abonoProgramado?: { monto: number; desde: string };
 
   /** Día del mes (1-31) en que se emite la factura. */
   @Prop({ min: 1, max: 31 })

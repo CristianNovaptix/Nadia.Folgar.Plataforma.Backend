@@ -104,6 +104,13 @@ export class Cliente {
   @Prop({ default: true })
   activo: boolean;
 
+  /**
+   * Cliente esporádico (anual o de trabajos sueltos): no paga un abono mensual. Es solo una
+   * etiqueta para distinguirlo y filtrarlo en Clientes y en Finanzas → Honorarios.
+   */
+  @Prop({ default: false })
+  esporadico: boolean;
+
   /** Papelera de "Clientes" (Frontend): oculto del listado, restaurable hasta eliminarlo definitivamente. */
   @Prop({ default: false, index: true })
   enPapelera: boolean;

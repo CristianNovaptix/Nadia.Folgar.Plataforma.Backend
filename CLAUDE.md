@@ -254,6 +254,25 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   `folgar-gestion` (org Novaptix), mismas variables `GOOGLE_OAUTH_*` que el login social.
   Cubierto en `google-calendar.service.spec.ts`.
 
+## Finanzas: pedidos de la dueña del estudio (19-11-2026)
+
+- `Cliente.esporadico` (etiqueta, sin lógica propia); Finanzas lo devuelve en `listar`/`detalle`/`metricas`.
+- `FinanzasService.guardar`: si cambia el abono, la deuda del mes en curso pasa al importe nuevo
+  mientras no esté pagada entera (`actualizarDeudaDelMes`). Meses anteriores no se tocan.
+- `PATCH /finanzas/deudas/:deudaId/pagos/:pagoId` (`editarPago`, `finanzas.write`): corrige importe,
+  medio, fecha o nota de un pago; no puede superar el honorario del mes.
+- `PUT /finanzas/honorarios/:clienteId/facturas` (`guardarFacturas`, sin permiso fijo: lo decide
+  `alcance`, así lo usa también el colaborador a cargo): `HonorarioConfig.facturas`/`DeudaHonorario.facturas`
+  = `[{ facturadorId, porcentaje }]` (suman 100). Con una sola parte queda solo `facturadorId`.
+  `porFacturador` de métricas reparte el abono según esos porcentajes.
+
+- Segunda vuelta, mismo día: `GuardarHonorarioDto` suma `desdePeriodo`, `clasificacion` y `facturas`.
+  Abono desde un mes futuro = `HonorarioConfig.abonoProgramado { monto, desde }`, que `generarDeudas`
+  vuelve vigente al generarse ese mes; desde este mes o anteriores = `actualizarDeudasDesde` (no toca
+  pagadas, ni en plan de pago). `PATCH /finanzas/deudas/:id` acepta `monto` y `facturas`.
+  `PUT /finanzas/deudas/:id/plan` (`guardarPlan`): `DeudaHonorario.plan` (cuotas) + `planPagadoPrevio`;
+  `estaVencida`/`planDe` calculan el estado de cada cuota con los pagos en orden.
+
 ## Clientes: Consumidor Final y cliente sin CUIT (16-11-2026)
 
 - `RegimenFiscal.CONSUMIDOR_FINAL` (`consumidor_final`), pedido explícito del usuario.

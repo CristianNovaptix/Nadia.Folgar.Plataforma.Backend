@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsMongoId,
@@ -43,6 +44,11 @@ export class CreateClienteDto {
   @IsOptional()
   @IsString()
   responsable?: string;
+
+  /** Cliente esporádico (anual o de trabajos sueltos, sin abono mensual). */
+  @IsOptional()
+  @IsBoolean()
+  esporadico?: boolean;
 
   /**
    * IDs de usuarios de "Personal" (`users/`) — ver `responsableIds` en

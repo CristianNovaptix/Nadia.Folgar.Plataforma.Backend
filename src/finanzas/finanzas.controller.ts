@@ -10,8 +10,13 @@ import { FinanzasService } from './finanzas.service';
 import {
   ActualizarDeudaDto,
   AnularPagoDto,
+  EditarPagoDto,
   GenerarDeudasDto,
+  GuardarClasificacionDto,
+  GuardarExtraDto,
+  GuardarFacturasDto,
   GuardarHonorarioDto,
+  GuardarPlanDto,
   RegistrarPagoDto,
 } from './dto/finanzas.dto';
 
@@ -59,6 +64,16 @@ export class FinanzasController {
     return this.finanzasService.guardar(clienteId, dto, user);
   }
 
+  /** En cuántas facturas se parte el honorario (quién emite cada una y con qué porcentaje). */
+  @Put('honorarios/:clienteId/facturas')
+  guardarFacturas(
+    @Param('clienteId') clienteId: string,
+    @Body() dto: GuardarFacturasDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.guardarFacturas(clienteId, dto, user);
+  }
+
   /**
    * Pago del cliente sin elegir mes: cancela primero lo más viejo que deba y,
    * si sobra, queda a favor para los próximos meses (pago adelantado).
@@ -101,6 +116,37 @@ export class FinanzasController {
     return this.finanzasService.actualizarDeuda(deudaId, dto, user);
   }
 
+  /** Extra de un mes (se suma al honorario de ese mes). Lo carga quien registra el pago. */
+  @Put('deudas/:deudaId/extra')
+  guardarExtra(
+    @Param('deudaId') deudaId: string,
+    @Body() dto: GuardarExtraDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.guardarExtra(deudaId, dto, user);
+  }
+
+  /** Clasificación del honorario del cliente. */
+  @Put('honorarios/:clienteId/clasificacion')
+  guardarClasificacion(
+    @Param('clienteId') clienteId: string,
+    @Body() dto: GuardarClasificacionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.guardarClasificacion(clienteId, dto, user);
+  }
+
+  /** Arma (o quita, sin cuotas) el plan de pago en cuotas de un mes. */
+  @Put('deudas/:deudaId/plan')
+  @Permissions(PERMISSIONS.FINANZAS_WRITE)
+  guardarPlan(
+    @Param('deudaId') deudaId: string,
+    @Body() dto: GuardarPlanDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.guardarPlan(deudaId, dto, user);
+  }
+
   @Post('deudas/:deudaId/pagos')
   registrarPago(
     @Param('deudaId') deudaId: string,
@@ -108,6 +154,18 @@ export class FinanzasController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.finanzasService.registrarPago(deudaId, dto, user);
+  }
+
+  /** Corrige el importe, el medio, la fecha o la nota de un pago ya cargado. */
+  @Patch('deudas/:deudaId/pagos/:pagoId')
+  @Permissions(PERMISSIONS.FINANZAS_WRITE)
+  editarPago(
+    @Param('deudaId') deudaId: string,
+    @Param('pagoId') pagoId: string,
+    @Body() dto: EditarPagoDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.editarPago(deudaId, pagoId, dto, user);
   }
 
   @Patch('deudas/:deudaId/pagos/:pagoId/anular')
