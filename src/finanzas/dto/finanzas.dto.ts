@@ -250,6 +250,12 @@ export class GuardarExtraDto {
   extraConcepto?: string;
 }
 
+/** Extra de un mes del cliente, tenga o no la deuda de ese mes ya generada. */
+export class GuardarExtraMesDto extends GuardarExtraDto {
+  @Matches(PERIODO, { message: PERIODO_MSG })
+  periodo: string;
+}
+
 export class AnularPagoDto {
   @IsString()
   @MinLength(3)

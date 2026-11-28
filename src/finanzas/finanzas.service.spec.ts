@@ -758,7 +758,7 @@ describe('FinanzasService (base en memoria)', () => {
     expect(m.clientes).toEqual({ activos: 2, inactivos: 1, conAbono: 2, sinAbono: 0 });
     expect(m.abonoMensualTotal).toBe(400);
     expect(m.abonoPromedio).toBe(200);
-    expect(m.mes).toEqual({ generado: 400, cobrado: 40, pendiente: 360, ingresado: 40 });
+    expect(m.mes).toEqual({ generado: 400, cobrado: 40, pendiente: 360, extras: 0, ingresado: 40 });
     expect(m.deudaTotal).toBe(610);
     expect(m.deudaAtrasada).toBe(250);
     expect(m.clientesConDeuda).toBe(2);
@@ -792,12 +792,12 @@ describe('FinanzasService (base en memoria)', () => {
     expect(
       [...m.evolucion.at(-1)!.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre)),
     ).toEqual([
-      { clienteId: clienteA.toString(), nombre: 'Alfa SA', generado: 100, cobrado: 40 },
-      { clienteId: clienteB.toString(), nombre: 'Beta SRL', generado: 300, cobrado: 0 },
+      { clienteId: clienteA.toString(), nombre: 'Alfa SA', generado: 100, extra: 0, cobrado: 40 },
+      { clienteId: clienteB.toString(), nombre: 'Beta SRL', generado: 300, extra: 0, cobrado: 0 },
     ]);
     expect(m.evolucion.at(-4)).toMatchObject({ generado: 250, cobrado: 0, cobradoDelPeriodo: 0 });
     expect(m.evolucion.at(-4)!.clientes).toEqual([
-      { clienteId: clienteB.toString(), nombre: 'Beta SRL', generado: 250, cobrado: 0 },
+      { clienteId: clienteB.toString(), nombre: 'Beta SRL', generado: 250, extra: 0, cobrado: 0 },
     ]);
     expect(m.porFacturador).toEqual([
       { nombre: 'Sin asignar', clientes: 1, abonoTotal: 300 },

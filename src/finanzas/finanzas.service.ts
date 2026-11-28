@@ -20,6 +20,7 @@ import {
   EditarPagoDto,
   GuardarClasificacionDto,
   GuardarExtraDto,
+  GuardarExtraMesDto,
   GuardarFacturasDto,
   FacturaHonorarioDto,
   GuardarHonorarioDto,
@@ -184,6 +185,17 @@ type ClienteBasico = {
 };
 type DeudaLean = DeudaHonorario & { _id: Types.ObjectId; createdAt?: Date };
 type ConfigLean = HonorarioConfig & { _id: Types.ObjectId };
+
+/**
+ * En qué mes cuenta un pago como cobrado. Es el mes en que entró la plata, salvo que se haya
+ * cargado con fecha anterior al mes que paga (un noviembre pagado el 31/10 cuenta en noviembre).
+ * Lo que entró como pago adelantado queda siempre en el mes en que entró, se use cuando se use.
+ */
+export function mesDelCobro(periodoDeuda: string, pago: { fecha: Date; nota?: string }): string {
+  const mesPago = periodoDe(new Date(pago.fecha));
+  if (mesPago < periodoDeuda && !pago.nota?.startsWith('Pago adelantado del')) return periodoDeuda;
+  return mesPago;
+}
 
 /** Lo que el cliente tiene a favor: pagos adelantados que todavía no se usaron. */
 export function saldoAFavorDe(config?: { adelantos?: AdelantoHonorario[] } | null): number {
@@ -394,6 +406,95 @@ export class FinanzasService {
                 vencida: estaVencida(actual),
               }
             : null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Todo junto para bajar la planilla: cada cliente con su abono y clasificación, y cada mes
+   * con su honorario, su extra aparte, lo cobrado y quién lo factura.
+   */
+  async planilla(user: AuthenticatedUser) {
+    const estudioId = new Types.ObjectId(user.estudioId);
+    const clientes = await this.clienteModel
+      .find(this.filtroClientes(user))
+      .select('nombre cuit activo esporadico')
+      .sort({ nombre: 1 })
+      .lean<ClienteBasico[]>()
+      .exec();
+    const ids = clientes.map((c) => c._id);
+    const [configs, deudas] = await Promise.all([
+      this.configModel
+        .find({ estudioId, clienteId: { $in: ids } })
+        .lean<HonorarioConfig[]>()
+        .exec(),
+      this.deudaModel
+        .find({ estudioId, clienteId: { $in: ids } })
+        .populate('facturadorId', 'nombre')
+        .populate('facturas.facturadorId', 'nombre')
+        .lean<DeudaLean[]>()
+        .exec(),
+    ]);
+    const configPorCliente = new Map(configs.map((c) => [c.clienteId.toString(), c]));
+    return {
+      periodoActual: periodoDe(new Date()),
+      clientes: clientes.map((cliente) => {
+        const config = configPorCliente.get(cliente._id.toString());
+        return {
+          _id: cliente._id.toString(),
+          nombre: cliente.nombre,
+          activo: cliente.activo !== false,
+          esporadico: cliente.esporadico === true,
+          abono: config?.abono ?? 0,
+          clasificacion: config?.clasificacion ?? null,
+          saldoAFavor: saldoAFavorDe(config),
+          /** Plata a favor todavía sin usar, pago por pago. */
+          adelantos: (config?.adelantos ?? [])
+            .filter((a) => !a.anulado && a.disponible > 0)
+            .map((a) => ({
+              monto: a.disponible,
+              fecha: a.fecha,
+              medio: a.medio,
+              banco: a.banco ?? null,
+              nota: a.nota ?? null,
+            })),
+        };
+      }),
+      deudas: deudas.map((d) => {
+        const partes = facturasDe(d.facturas, d.monto);
+        const unico = refDe(d.facturadorId);
+        return {
+          clienteId: d.clienteId.toString(),
+          periodo: d.periodo,
+          monto: d.monto,
+          extra: d.extra ?? 0,
+          extraConcepto: d.extraConcepto ?? null,
+          pagado: d.pagado,
+          saldo: redondear(d.monto - d.pagado),
+          vencida: estaVencida(d),
+          fechaVencimiento: d.fechaVencimiento ?? null,
+          enPlan: (d.plan?.length ?? 0) > 0,
+          /** Cuánto de este mes factura cada persona. */
+          facturas:
+            partes.length > 0
+              ? partes.map((p) => ({
+                  nombre: p.facturador?.nombre ?? 'Sin asignar',
+                  importe: p.importe,
+                }))
+              : unico
+                ? [{ nombre: unico.nombre, importe: d.monto }]
+                : [],
+          pagos: (d.pagos ?? [])
+            .filter((p) => !p.anulado)
+            .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime())
+            .map((p) => ({
+              monto: p.monto,
+              fecha: p.fecha,
+              medio: p.medio,
+              banco: p.banco ?? null,
+              nota: p.nota ?? null,
+            })),
         };
       }),
     };
@@ -862,6 +963,80 @@ export class FinanzasService {
     );
   }
 
+  /**
+   * Extra de un mes del cliente. Si ese mes todavía no tiene deuda: con abono se genera como
+   * siempre y se le suma el extra; sin abono (esporádicos) el mes queda solo con el extra.
+   */
+  async guardarExtraDelMes(clienteId: string, dto: GuardarExtraMesDto, user: AuthenticatedUser) {
+    const cliente = await this.clienteAccesible(clienteId, user);
+    const estudioId = new Types.ObjectId(user.estudioId);
+    if (dto.periodo > periodoDe(new Date())) {
+      throw new BadRequestException('No se puede cargar un extra en un mes que todavía no empezó');
+    }
+    const filtro = { estudioId, clienteId: cliente._id, periodo: dto.periodo };
+    const buscar = () =>
+      this.deudaModel.findOne(filtro).select('_id').lean<{ _id: Types.ObjectId }>().exec();
+
+    let deuda = await buscar();
+    if (!deuda) {
+      await this.generarDeudas(dto.periodo, {
+        origen: 'manual',
+        estudioId,
+        clienteId: cliente._id,
+        usuarioId: user.userId,
+      });
+      deuda = await buscar();
+    }
+    if (deuda) return this.guardarExtra(deuda._id.toString(), dto, user);
+
+    const extra = redondear(dto.extra);
+    if (extra <= 0) return this.detalle(cliente._id.toString(), user);
+    const config = await this.configModel
+      .findOneAndUpdate(
+        { estudioId, clienteId: cliente._id },
+        { $setOnInsert: { abono: 0 } },
+        { upsert: true, new: true },
+      )
+      .lean<ConfigLean>()
+      .exec();
+    const plazo = plazoDePago(
+      dto.periodo,
+      config?.diaInicioPago ?? DIA_INICIO_PAGO_DEFECTO,
+      config?.diaVencimiento ?? DIA_VENCIMIENTO_DEFECTO,
+    );
+    const concepto = dto.extraConcepto?.trim();
+    const creada = await this.deudaModel.create({
+      clienteId: cliente._id,
+      estudioId,
+      periodo: dto.periodo,
+      monto: extra,
+      extra,
+      ...(concepto ? { extraConcepto: concepto } : {}),
+      pagado: 0,
+      estado: EstadoDeuda.PENDIENTE,
+      pagos: [],
+      facturadorId: config?.facturadorId,
+      facturas: config?.facturas ?? [],
+      diaEmision: config?.diaEmision,
+      fechaInicioPago: plazo.inicio,
+      fechaVencimiento: plazo.fin,
+      origen: 'manual',
+    });
+    await this.historial.registrar(
+      cliente._id,
+      estudioId,
+      {
+        tipo: EVENTO_FINANZAS.DEUDA,
+        descripcion:
+          `Honorarios de ${nombrePeriodo(dto.periodo)}: extra de ${pesos(extra)}` +
+          (concepto ? ` (${concepto})` : ''),
+      },
+      user.userId,
+    );
+    if (config) await this.aplicarAdelantos(config, creada.toObject() as DeudaLean);
+    return this.detalle(cliente._id.toString(), user);
+  }
+
   // ── Deuda mensual ─────────────────────────────────────────────────────
 
   /**
@@ -1117,7 +1292,8 @@ export class FinanzasService {
       const monto = redondear(dto.monto);
       if (monto < deuda.pagado) {
         throw new BadRequestException(
-          `El importe no puede ser menor a lo que ya pagó de ese mes (${pesos(deuda.pagado)})`,
+          `El importe del mes no puede ser menor a lo que ya pagó de ese mes (${pesos(deuda.pagado)}). ` +
+            'Si el pago se cargó de más, primero corregí el pago con su lápiz.',
         );
       }
       if (deuda.plan?.length) {
@@ -1536,6 +1712,92 @@ export class FinanzasService {
     return this.detalle(cliente._id.toString(), user);
   }
 
+  /** Corrige un pago adelantado. El importe no puede bajar de lo que ya se descontó en algún mes. */
+  async editarAdelanto(
+    clienteId: string,
+    adelantoId: string,
+    dto: EditarPagoDto,
+    user: AuthenticatedUser,
+  ) {
+    const cliente = await this.clienteAccesible(clienteId, user);
+    const estudioId = new Types.ObjectId(user.estudioId);
+    const config = await this.configModel
+      .findOne({ estudioId, clienteId: cliente._id })
+      .lean<ConfigLean>()
+      .exec();
+    const adelanto = (config?.adelantos ?? []).find((a) => a._id.toString() === adelantoId);
+    if (!config || !adelanto) throw new NotFoundException('Pago adelantado no encontrado');
+    if (adelanto.anulado) {
+      throw new BadRequestException('Ese pago está anulado: no se puede corregir');
+    }
+
+    const set: Record<string, unknown> = {};
+    const cambios: string[] = [];
+    if (dto.monto !== undefined && redondear(dto.monto) !== adelanto.monto) {
+      const monto = redondear(dto.monto);
+      const usado = redondear(adelanto.monto - adelanto.disponible);
+      if (monto < usado) {
+        throw new BadRequestException(
+          `De ese pago ya se descontaron ${pesos(usado)}: el importe no puede ser menor`,
+        );
+      }
+      set['adelantos.$.monto'] = monto;
+      set['adelantos.$.disponible'] = redondear(monto - usado);
+      cambios.push(`importe de ${pesos(adelanto.monto)} a ${pesos(monto)}`);
+    }
+    if (dto.medio !== undefined && dto.medio !== adelanto.medio) {
+      set['adelantos.$.medio'] = dto.medio;
+      cambios.push(
+        `medio de ${MEDIO_LABEL[adelanto.medio as MedioPago] ?? adelanto.medio} a ${MEDIO_LABEL[dto.medio]}`,
+      );
+    }
+    if (dto.fecha !== undefined) {
+      const fecha = fechaDePago(dto.fecha);
+      if (Number.isNaN(fecha.getTime())) throw new BadRequestException('Fecha de pago inválida');
+      if (fecha.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        throw new BadRequestException('La fecha del pago no puede ser futura');
+      }
+      if (fechaCorta(fecha) !== fechaCorta(new Date(adelanto.fecha))) {
+        set['adelantos.$.fecha'] = fecha;
+        cambios.push(`fecha del ${fechaCorta(new Date(adelanto.fecha))} al ${fechaCorta(fecha)}`);
+      }
+    }
+    if (dto.banco !== undefined && dto.banco.trim() !== (adelanto.banco ?? '')) {
+      set['adelantos.$.banco'] = dto.banco.trim();
+      cambios.push(dto.banco.trim() ? `banco a ${dto.banco.trim()}` : 'banco');
+    }
+    if (dto.nota !== undefined && dto.nota.trim() !== (adelanto.nota ?? '')) {
+      set['adelantos.$.nota'] = dto.nota.trim();
+      cambios.push('nota');
+    }
+    if (cambios.length === 0) return this.detalle(cliente._id.toString(), user);
+
+    const hecho = await this.configModel
+      .updateOne(
+        {
+          _id: config._id,
+          adelantos: { $elemMatch: { _id: adelanto._id, disponible: adelanto.disponible } },
+        },
+        { $set: set },
+      )
+      .exec();
+    if (hecho.modifiedCount === 0) {
+      throw new ConflictException(
+        'Ese pago cambió recién. Actualizá la pantalla y probá de nuevo.',
+      );
+    }
+    await this.historial.registrar(
+      cliente._id,
+      estudioId,
+      {
+        tipo: EVENTO_FINANZAS.PAGO,
+        descripcion: `Se corrigió un pago adelantado de honorarios: ${cambios.join(', ')}`,
+      },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
+  }
+
   /**
    * Corrige un pago ya cargado (importe, medio, fecha o nota) sin tener que anularlo y
    * volver a cargarlo. Qué se cambió queda en el historial del cliente.
@@ -1750,6 +2012,8 @@ export class FinanzasService {
             clienteId: string;
             nombre: string;
             generado: number;
+            /** Extra de ese mes, ya incluido en `generado`. */
+            extra: number;
             cobrado: number;
           }[],
         },
@@ -1758,7 +2022,8 @@ export class FinanzasService {
     const vencidoPorCliente = new Map<string, number>();
     let deudaVencida = 0;
     const saldoPorCliente = new Map<string, { saldo: number; periodos: number }>();
-    const mesPorCliente = new Map<string, { generado: number; cobrado: number }>();
+    const mesPorCliente = new Map<string, { generado: number; extra: number; cobrado: number }>();
+    let extrasMes = 0;
     const tramos = [
       { tramo: 'Mes en curso', monto: 0 },
       { tramo: '1 mes de atraso', monto: 0 },
@@ -1780,20 +2045,23 @@ export class FinanzasService {
           clienteId: deuda.clienteId.toString(),
           nombre: clientePorId.get(deuda.clienteId.toString())?.nombre ?? 'Cliente',
           generado: deuda.monto,
+          extra: deuda.extra ?? 0,
           cobrado: deuda.pagado,
         });
       }
       if (deuda.periodo === periodo) {
         generadoMes += deuda.monto;
         cobradoDelMes += deuda.pagado;
+        extrasMes += deuda.extra ?? 0;
         mesPorCliente.set(deuda.clienteId.toString(), {
           generado: deuda.monto,
+          extra: deuda.extra ?? 0,
           cobrado: deuda.pagado,
         });
       }
       for (const pago of deuda.pagos ?? []) {
         if (pago.anulado) continue;
-        const mesPago = periodoDe(new Date(pago.fecha));
+        const mesPago = mesDelCobro(deuda.periodo, pago);
         const filaPago = evolucion.get(mesPago);
         if (filaPago) filaPago.cobrado = redondear(filaPago.cobrado + pago.monto);
         if (mesPago === periodo) cobradoEnElMes += pago.monto;
@@ -1864,6 +2132,8 @@ export class FinanzasService {
         generado: redondear(generadoMes),
         cobrado: redondear(cobradoDelMes),
         pendiente: redondear(generadoMes - cobradoDelMes),
+        /** Extras cargados este mes (ya incluidos en `generado`). */
+        extras: redondear(extrasMes),
         /** Todo lo que entró este mes, sea de la deuda de este mes o de meses anteriores. */
         ingresado: redondear(cobradoEnElMes),
       },
@@ -1900,6 +2170,7 @@ export class FinanzasService {
             saldoVencido: vencidoPorCliente.get(clave) ?? 0,
             periodosAdeudados: saldoPorCliente.get(clave)?.periodos ?? 0,
             mesGenerado: mesCliente?.generado ?? null,
+            mesExtra: mesCliente?.extra ?? 0,
             mesCobrado: mesCliente?.cobrado ?? 0,
           };
         })

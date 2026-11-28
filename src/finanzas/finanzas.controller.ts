@@ -14,6 +14,7 @@ import {
   GenerarDeudasDto,
   GuardarClasificacionDto,
   GuardarExtraDto,
+  GuardarExtraMesDto,
   GuardarFacturasDto,
   GuardarHonorarioDto,
   GuardarPlanDto,
@@ -47,6 +48,12 @@ export class FinanzasController {
   @Get('honorarios')
   listar(@CurrentUser() user: AuthenticatedUser) {
     return this.finanzasService.listar(user);
+  }
+
+  /** Todos los meses de todos los clientes, para bajar la planilla en Excel o PDF. */
+  @Get('honorarios/planilla')
+  planilla(@CurrentUser() user: AuthenticatedUser) {
+    return this.finanzasService.planilla(user);
   }
 
   @Get('honorarios/:clienteId')
@@ -88,6 +95,18 @@ export class FinanzasController {
   }
 
   /** Anula lo que todavía no se usó de un pago adelantado. */
+  /** Corrige el importe, el medio, la fecha o la nota de un pago adelantado. */
+  @Patch('honorarios/:clienteId/adelantos/:adelantoId')
+  @Permissions(PERMISSIONS.FINANZAS_WRITE)
+  editarAdelanto(
+    @Param('clienteId') clienteId: string,
+    @Param('adelantoId') adelantoId: string,
+    @Body() dto: EditarPagoDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.editarAdelanto(clienteId, adelantoId, dto, user);
+  }
+
   @Patch('honorarios/:clienteId/adelantos/:adelantoId/anular')
   @Permissions(PERMISSIONS.FINANZAS_WRITE)
   anularAdelanto(
@@ -124,6 +143,16 @@ export class FinanzasController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.finanzasService.guardarExtra(deudaId, dto, user);
+  }
+
+  /** Extra de un mes del cliente; si ese mes todavía no tiene deuda, la crea. */
+  @Put('honorarios/:clienteId/extra')
+  guardarExtraDelMes(
+    @Param('clienteId') clienteId: string,
+    @Body() dto: GuardarExtraMesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.finanzasService.guardarExtraDelMes(clienteId, dto, user);
   }
 
   /** Clasificación del honorario del cliente. */
