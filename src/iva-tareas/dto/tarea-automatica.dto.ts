@@ -72,6 +72,18 @@ export class CreateTareaAutomaticaDto {
   @Max(12, { each: true })
   meses?: number[];
 
+  /** 2 = cada 60 días; 1 o `null` = según `meses`. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  cadaMeses?: number | null;
+
+  /** Mes ("YYYY-MM") desde el que se cuenta `cadaMeses`. */
+  @IsOptional()
+  @Matches(/^d{4}-(0[1-9]|1[0-2])$/)
+  desdePeriodo?: string | null;
+
   @IsOptional()
   @IsInt()
   @Min(1)

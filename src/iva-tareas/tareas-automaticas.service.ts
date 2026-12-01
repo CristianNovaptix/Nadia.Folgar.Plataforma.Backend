@@ -63,6 +63,23 @@ export function tocaEnElMes(plantilla: Pick<TareaAutomatica, 'meses'>, mes: numb
   return !plantilla.meses?.length || plantilla.meses.includes(mes);
 }
 
+/**
+ * ¿Le toca crear tarjeta en el período "YYYY-MM"? Con `cadaMeses` 2 o más (ej. cada 60 días) se
+ * cuenta desde `desdePeriodo` sin mirar `meses`; si no, vale la lista de meses.
+ */
+export function tocaEnElPeriodo(
+  plantilla: Pick<TareaAutomatica, 'meses' | 'cadaMeses' | 'desdePeriodo'>,
+  periodo: string,
+): boolean {
+  const [anio, mes] = periodo.split('-').map(Number);
+  const cada = plantilla.cadaMeses ?? 1;
+  if (cada <= 1) return tocaEnElMes(plantilla, mes);
+  if (!plantilla.desdePeriodo) return true;
+  const [anioDesde, mesDesde] = plantilla.desdePeriodo.split('-').map(Number);
+  const pasaron = (anio - anioDesde) * 12 + (mes - mesDesde);
+  return pasaron >= 0 && pasaron % cada === 0;
+}
+
 /** Fecha del N.º día de la semana del período (ej. 1º viernes); `semana` 5 = el último del mes. */
 export function fechaPorDiaDeSemana(periodo: string, semana: number, diaSemana: number): Date {
   const [anio, mes] = periodo.split('-').map(Number);
@@ -156,6 +173,12 @@ export class TareasAutomaticasService {
     }
     if (dto.portadaColor !== undefined) plantilla.portadaColor = dto.portadaColor ?? undefined;
     if (dto.meses) plantilla.meses = [...new Set(dto.meses)].sort((a, b) => a - b);
+    if (dto.cadaMeses !== undefined) plantilla.cadaMeses = dto.cadaMeses ?? undefined;
+    if (dto.desdePeriodo !== undefined) plantilla.desdePeriodo = dto.desdePeriodo ?? undefined;
+    // "Cada N meses" sin mes de arranque: cuenta desde el mes en que se eligió.
+    if ((plantilla.cadaMeses ?? 1) > 1 && !plantilla.desdePeriodo) {
+      plantilla.desdePeriodo = periodoDe(new Date());
+    }
     if (dto.diaInicio !== undefined) plantilla.diaInicio = dto.diaInicio ?? undefined;
     if (dto.diaVencimiento !== undefined) {
       plantilla.diaVencimiento = dto.diaVencimiento ?? undefined;
@@ -358,14 +381,13 @@ export class TareasAutomaticasService {
     diaDelMes?: number,
     filtro: FilterQuery<TareaAutomaticaDocument> = {},
   ): Promise<number> {
-    const mes = Number(periodo.split('-')[1]);
     const plantillas = await this.plantillaModel
       .find({ ...filtro, pausada: { $ne: true }, periodosGenerados: { $ne: periodo } })
       .exec();
     let creadas = 0;
 
     for (const plantilla of plantillas) {
-      if (!tocaEnElMes(plantilla, mes)) continue;
+      if (!tocaEnElPeriodo(plantilla, periodo)) continue;
       if (diaDelMes !== undefined && diaDelMes < (plantilla.diaInicio ?? 1)) continue;
 
       const posicion = await this.tareaModel

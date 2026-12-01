@@ -310,3 +310,5 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   (`GET/POST/DELETE /tareas-automaticas/:id/adjuntos`): se guardan en `TareaAdjunto` con `tareaId`
   = id de la tarea programada y se copian a cada tarjeta (`origenAdjuntoId` marca la copia, para
   poder sacarla de las tarjetas abiertas si se quita en la tarea programada).
+- **Tareas programadas, cada cuánto (01-12-2026)**: `TareaAutomatica.cadaMeses` (2 = cada 60 días)
+  + `desdePeriodo` ("YYYY-MM"). Con 2 o más, `tocaEnElPeriodo` cuenta desde ese mes y no mira `meses`.

@@ -113,6 +113,38 @@ describe('TareasAutomaticasService', () => {
     expect(await service.generar('2027-01', 1)).toBe(1);
   });
 
+  it('cada 60 días: crea mes por medio desde el mes de arranque, sin mirar los meses', async () => {
+    await plantillas.create({
+      estudioId,
+      titulo: 'VEP IVA diferido',
+      cadaMeses: 2,
+      desdePeriodo: '2026-12',
+      meses: [7],
+    });
+
+    expect(await service.generar('2026-11', 1)).toBe(0);
+    expect(await service.generar('2026-12', 1)).toBe(1);
+    expect(await service.generar('2027-01', 1)).toBe(0);
+    expect(await service.generar('2027-02', 1)).toBe(1);
+    expect(await service.generar('2027-03', 1)).toBe(0);
+    expect(await service.generar('2027-04', 1)).toBe(1);
+    expect((await tareas.find({}).exec()).map((t) => t.periodo).sort()).toEqual([
+      '2026-12',
+      '2027-02',
+      '2027-04',
+    ]);
+  });
+
+  it('pasar de cada 60 días a mensual vuelve a crear todos los meses', async () => {
+    const creada = await service.create(
+      { titulo: 'VEP', cadaMeses: 2, desdePeriodo: '2031-01' },
+      estudioId,
+    );
+    expect(await service.generar('2031-02', 1)).toBe(0);
+    await service.update(String(creada!._id), { cadaMeses: null, desdePeriodo: null }, estudioId);
+    expect(await service.generar('2031-02', 1)).toBe(1);
+  });
+
   it('no crea las pausadas, las de otro mes ni las que se crean más adelante en el mes', async () => {
     await plantillas.create([
       { estudioId, titulo: 'Pausada', pausada: true },
