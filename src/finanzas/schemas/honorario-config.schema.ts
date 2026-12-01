@@ -121,6 +121,13 @@ export class HonorarioConfig {
   clasificacion?: string;
 
   /**
+   * Por dónde paga este cliente (banco al que transfiere, "Mercado Pago" o "Efectivo").
+   * Viene elegido al registrarle un pago; se puede cambiar en cada pago.
+   */
+  @Prop({ trim: true })
+  bancoCobro?: string;
+
+  /**
    * Cambio de abono que todavía no empezó a correr: desde el mes `desde` ("AAAA-MM") el
    * abono pasa a `monto`. Se aplica solo al generarse la deuda de ese mes.
    */

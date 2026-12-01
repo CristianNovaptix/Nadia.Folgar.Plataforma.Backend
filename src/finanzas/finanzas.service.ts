@@ -381,6 +381,7 @@ export class FinanzasService {
           facturador: refDe(config?.facturadorId),
           facturas: facturasDe(config?.facturas, config?.abono ?? 0),
           clasificacion: config?.clasificacion ?? null,
+          bancoCobro: config?.bancoCobro ?? null,
           /** Cambio de abono que todavía no empezó a correr. */
           abonoProgramado: config?.abonoProgramado ?? null,
           diaEmision: config?.diaEmision ?? null,
@@ -536,6 +537,7 @@ export class FinanzasService {
       facturador: refDe(config?.facturadorId),
       facturas: facturasDe(config?.facturas, config?.abono ?? 0),
       clasificacion: config?.clasificacion ?? null,
+      bancoCobro: config?.bancoCobro ?? null,
       abonoProgramado: config?.abonoProgramado ?? null,
       diaEmision: config?.diaEmision ?? null,
       diaInicioPago: config?.diaInicioPago ?? DIA_INICIO_PAGO_DEFECTO,
@@ -710,6 +712,11 @@ export class FinanzasService {
       const clasificacion = dto.clasificacion?.trim();
       if (clasificacion) set.clasificacion = clasificacion;
       else unset.clasificacion = 1;
+    }
+    if (dto.bancoCobro !== undefined) {
+      const bancoCobro = dto.bancoCobro?.trim();
+      if (bancoCobro) set.bancoCobro = bancoCobro;
+      else unset.bancoCobro = 1;
     }
     if (dto.diaEmision !== undefined) {
       if (dto.diaEmision) set.diaEmision = dto.diaEmision;

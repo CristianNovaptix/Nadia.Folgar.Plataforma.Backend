@@ -70,6 +70,13 @@ export class GuardarHonorarioDto {
   @MaxLength(80)
   clasificacion?: string | null;
 
+  /** Por dónde paga el cliente (banco, "Mercado Pago" o "Efectivo"). `null` o vacío = sin definir. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(80)
+  bancoCobro?: string | null;
+
   /** En cuántas facturas se parte el honorario (suman 100). Sin mandar = no tocar. */
   @IsOptional()
   @IsArray()
