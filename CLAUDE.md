@@ -304,3 +304,9 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   cargadas en pausa). Afuera: clientes inactivos o que no existen (Hualpa, Bencart Adelaida,
   Agrocentral, Fleitas Antonella, La Mueblería On Line), la hoja "Facturas solicitadas" (a pedido)
   y las deudas de monotributo.
+- **Actualización (01-12-2026, noche)**: `TareasAutomaticasService.update` compara antes/después
+  (`fotoDe`) y pasa a las tarjetas abiertas solo los campos que cambiaron; en etiquetas, asignados
+  y checklist conserva lo que la tarjeta sumó a mano. Adjuntos de la tarea programada
+  (`GET/POST/DELETE /tareas-automaticas/:id/adjuntos`): se guardan en `TareaAdjunto` con `tareaId`
+  = id de la tarea programada y se copian a cada tarjeta (`origenAdjuntoId` marca la copia, para
+  poder sacarla de las tarjetas abiertas si se quita en la tarea programada).

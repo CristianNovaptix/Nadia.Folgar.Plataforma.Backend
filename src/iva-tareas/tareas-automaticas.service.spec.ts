@@ -14,6 +14,11 @@ import {
   TareaAutomaticaSchema,
 } from './schemas/tarea-automatica.schema';
 import {
+  TareaAdjunto,
+  TareaAdjuntoDocument,
+  TareaAdjuntoSchema,
+} from './schemas/tarea-adjunto.schema';
+import {
   TareasAutomaticasService,
   fechaPorDiaDeSemana,
   fechasDeLaTarjeta,
@@ -53,6 +58,7 @@ describe('TareasAutomaticasService', () => {
   let connection: Connection;
   let plantillas: Model<TareaAutomaticaDocument>;
   let tareas: Model<TareaPresentacionDocument>;
+  let adjuntos: Model<TareaAdjuntoDocument>;
   let service: TareasAutomaticasService;
   const estudioId = new Types.ObjectId();
 
@@ -65,7 +71,8 @@ describe('TareasAutomaticasService', () => {
     connection.model(User.name, UserSchema);
     plantillas = connection.model(TareaAutomatica.name, TareaAutomaticaSchema) as never;
     tareas = connection.model(TareaPresentacion.name, TareaPresentacionSchema) as never;
-    service = new TareasAutomaticasService(plantillas, tareas);
+    adjuntos = connection.model(TareaAdjunto.name, TareaAdjuntoSchema) as never;
+    service = new TareasAutomaticasService(plantillas, tareas, adjuntos);
   }, 120000);
 
   afterAll(async () => {
@@ -75,6 +82,7 @@ describe('TareasAutomaticasService', () => {
 
   beforeEach(async () => {
     await plantillas.deleteMany({});
+    await adjuntos.deleteMany({});
     await tareas.deleteMany({});
   });
 
@@ -165,5 +173,86 @@ describe('TareasAutomaticasService', () => {
     await service.remove(creada!._id.toString(), estudioId);
     expect(await service.generar('2027-02', 1)).toBe(0);
     expect(await tareas.countDocuments({}).exec()).toBe(1);
+  });
+
+  it('editar solo lleva a la tarjeta lo que cambió: lo tocado a mano en el tablero queda', async () => {
+    const creada = await service.create(
+      {
+        titulo: 'VEP monotributo',
+        diaVencimiento: 8,
+        etiquetas: [{ texto: 'ARCA', color: '#111111' }],
+        checklist: [{ texto: 'Generar VEP' }],
+      },
+      estudioId,
+    );
+    const id = creada!._id.toString();
+    const tarjeta = await tareas.findOne({ tareaAutomaticaId: creada!._id }).exec();
+    // Cambios a mano en el tablero.
+    tarjeta!.descripcion = 'Nota de la contadora';
+    tarjeta!.fechaHasta = new Date(Date.UTC(2030, 0, 12));
+    tarjeta!.etiquetas.push({ texto: 'Urgente', color: '#ff0000' });
+    tarjeta!.checklist.push({ texto: 'Avisar al cliente', completado: true });
+    await tarjeta!.save();
+
+    await service.update(id, { titulo: 'VEP monotributo (nuevo)', diaVencimiento: 8 }, estudioId);
+    let actual = await tareas.findById(tarjeta!._id).exec();
+    expect(actual?.titulo).toBe('VEP monotributo (nuevo)');
+    expect(actual?.descripcion).toBe('Nota de la contadora');
+    expect(dia(actual?.fechaHasta)).toBe('2030-01-12');
+    expect(actual?.etiquetas.map((e) => e.texto)).toEqual(['ARCA', 'Urgente']);
+
+    // Se puede volver a editar las veces que haga falta: ahora cambian etiquetas y checklist.
+    await service.update(
+      id,
+      {
+        etiquetas: [{ texto: 'AGIP', color: '#222222' }],
+        checklist: [{ texto: 'Generar VEP' }, { texto: 'Enviar comprobante' }],
+      },
+      estudioId,
+    );
+    actual = await tareas.findById(tarjeta!._id).exec();
+    expect(actual?.etiquetas.map((e) => e.texto)).toEqual(['AGIP', 'Urgente']);
+    expect(actual?.checklist.map((i) => [i.texto, i.completado])).toEqual([
+      ['Generar VEP', false],
+      ['Enviar comprobante', false],
+      ['Avisar al cliente', true],
+    ]);
+    expect(actual?.descripcion).toBe('Nota de la contadora');
+  });
+
+  it('los adjuntos de la tarea programada van a la tarjeta abierta y a las que se creen después', async () => {
+    const creada = await service.create({ titulo: 'Con instructivo' }, estudioId);
+    const id = creada!._id.toString();
+    const archivo = {
+      nombre: 'paso.png',
+      contentType: 'image/png',
+      contenidoBase64: 'AAAA',
+      tamanioBytes: 3,
+    };
+
+    const adjunto = await service.addAdjunto(id, archivo, estudioId);
+    expect(await service.findAdjuntos(id, estudioId)).toHaveLength(1);
+    const tarjeta = await tareas.findOne({ tareaAutomaticaId: creada!._id }).exec();
+    const copias = await adjuntos.find({ tareaId: tarjeta!._id }).exec();
+    expect(copias).toHaveLength(1);
+    expect(tarjeta?.portadaAdjuntoId?.equals(copias[0]._id)).toBe(true);
+
+    // Uno subido a mano a la tarjeta no se toca al quitar el de la tarea programada.
+    await adjuntos.create({
+      ...archivo,
+      nombre: 'manual.pdf',
+      contentType: 'application/pdf',
+      tareaId: tarjeta!._id,
+      estudioId,
+    });
+    expect(await service.generar('2031-05', 1)).toBe(1);
+    const futura = await tareas.findOne({ periodo: '2031-05' }).exec();
+    expect(await adjuntos.countDocuments({ tareaId: futura!._id })).toBe(1);
+
+    await service.removeAdjunto(id, adjunto._id.toString(), estudioId);
+    expect(await service.findAdjuntos(id, estudioId)).toHaveLength(0);
+    const quedan = await adjuntos.find({ tareaId: tarjeta!._id }).exec();
+    expect(quedan.map((a) => a.nombre)).toEqual(['manual.pdf']);
+    expect((await tareas.findById(tarjeta!._id).exec())?.portadaAdjuntoId).toBeUndefined();
   });
 });

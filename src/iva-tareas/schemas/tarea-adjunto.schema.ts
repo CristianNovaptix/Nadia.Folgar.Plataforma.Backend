@@ -44,6 +44,13 @@ export class TareaAdjunto {
   @Prop({ type: Types.ObjectId, ref: 'User', required: false })
   subidoPor?: Types.ObjectId;
 
+  /**
+   * Adjunto de una tarea programada del que se copió este (ahí `tareaId` es el id de la tarea
+   * programada, no de una tarjeta). Sirve para sacarlo de las tarjetas abiertas si se quita allá.
+   */
+  @Prop({ type: Types.ObjectId, required: false, index: true })
+  origenAdjuntoId?: Types.ObjectId;
+
   @Prop({ type: Types.ObjectId, ref: 'Estudio', required: true, index: true })
   estudioId: Types.ObjectId;
 }

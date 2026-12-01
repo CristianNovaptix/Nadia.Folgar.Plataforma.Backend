@@ -9,6 +9,33 @@ import {
 } from './schemas/tarea-presentacion.schema';
 import { TareaAutomatica, TareaAutomaticaDocument } from './schemas/tarea-automatica.schema';
 import { CreateTareaAutomaticaDto, UpdateTareaAutomaticaDto } from './dto/tarea-automatica.dto';
+import { TareaAdjunto, TareaAdjuntoDocument } from './schemas/tarea-adjunto.schema';
+import { CreateTareaAdjuntoDto } from './dto/create-tarea-adjunto.dto';
+
+/** Lo que tenía la tarea programada antes de editarla, para saber qué cambió de verdad. */
+type Foto = ReturnType<typeof fotoDe>;
+
+function fotoDe(p: TareaAutomaticaDocument) {
+  return {
+    titulo: p.titulo,
+    descripcion: p.descripcion,
+    clienteId: p.clienteId?.toString(),
+    jurisdiccion: p.jurisdiccion,
+    prioridad: p.prioridad,
+    portadaColor: p.portadaColor,
+    etiquetas: p.etiquetas.map((e) => ({ texto: e.texto, color: e.color })),
+    asignados: p.asignados.map((a) => a.toString()),
+    checklist: p.checklist.map((i) => i.texto),
+    fechas: JSON.stringify([
+      p.diaInicio,
+      p.diaVencimiento,
+      p.semanaVencimiento,
+      p.diaSemanaVencimiento,
+    ]),
+  };
+}
+
+const esImagen = (contentType: string) => contentType.startsWith('image/');
 
 type Recurrencia = Pick<
   TareaAutomatica,
@@ -82,6 +109,8 @@ export class TareasAutomaticasService {
     private readonly plantillaModel: Model<TareaAutomaticaDocument>,
     @InjectModel(TareaPresentacion.name)
     private readonly tareaModel: Model<TareaPresentacionDocument>,
+    @InjectModel(TareaAdjunto.name)
+    private readonly adjuntoModel: Model<TareaAdjuntoDocument>,
   ) {}
 
   private poblada(id: Types.ObjectId) {
@@ -152,9 +181,10 @@ export class TareasAutomaticasService {
   /** Guarda los cambios, los pasa a las tarjetas abiertas ya creadas y crea la del mes si falta. */
   async update(id: string, dto: UpdateTareaAutomaticaDto, estudioId: Types.ObjectId) {
     const plantilla = await this.findOne(id, estudioId);
+    const antes = fotoDe(plantilla);
     this.aplicar(plantilla, dto);
     await plantilla.save();
-    await this.actualizarTarjetasAbiertas(plantilla);
+    await this.actualizarTarjetasAbiertas(plantilla, antes);
     await this.generar(undefined, new Date().getDate(), { _id: plantilla._id });
     return this.poblada(plantilla._id);
   }
@@ -163,14 +193,12 @@ export class TareasAutomaticasService {
   async remove(id: string, estudioId: Types.ObjectId): Promise<void> {
     const plantilla = await this.findOne(id, estudioId);
     await this.plantillaModel.deleteOne({ _id: plantilla._id }).exec();
+    await this.adjuntoModel.deleteMany({ tareaId: plantilla._id, estudioId }).exec();
   }
 
-  /**
-   * Lleva los datos de la tarea automática a sus tarjetas del mes en curso en adelante que no
-   * estén presentadas ni en la papelera. Del checklist se conserva lo ya tildado.
-   */
-  private async actualizarTarjetasAbiertas(plantilla: TareaAutomaticaDocument): Promise<void> {
-    const tarjetas = await this.tareaModel
+  /** Tarjetas de esta tarea programada del mes en curso en adelante, sin presentar ni en papelera. */
+  private tarjetasAbiertas(plantilla: TareaAutomaticaDocument) {
+    return this.tareaModel
       .find({
         estudioId: plantilla.estudioId,
         tareaAutomaticaId: plantilla._id,
@@ -179,24 +207,144 @@ export class TareasAutomaticasService {
         periodo: { $gte: periodoDe(new Date()) },
       })
       .exec();
+  }
 
-    for (const tarjeta of tarjetas) {
-      const hechos = new Set(tarjeta.checklist.filter((i) => i.completado).map((i) => i.texto));
-      const { fechaDesde, fechaHasta } = fechasDeLaTarjeta(plantilla, tarjeta.periodo);
-      tarjeta.titulo = plantilla.titulo;
-      tarjeta.descripcion = plantilla.descripcion;
-      tarjeta.clienteId = plantilla.clienteId;
-      tarjeta.jurisdiccion = plantilla.jurisdiccion;
-      tarjeta.etiquetas = plantilla.etiquetas.map((e) => ({ texto: e.texto, color: e.color }));
-      tarjeta.prioridad = plantilla.prioridad;
-      tarjeta.asignados = [...plantilla.asignados];
-      tarjeta.portadaColor = plantilla.portadaColor;
-      tarjeta.checklist = plantilla.checklist.map((i) => ({
-        texto: i.texto,
-        completado: hechos.has(i.texto),
-      }));
-      tarjeta.fechaDesde = fechaDesde;
-      tarjeta.fechaHasta = fechaHasta;
+  // ── Adjuntos de la tarea programada (se copian a cada tarjeta que genera) ──────────────
+
+  async findAdjuntos(id: string, estudioId: Types.ObjectId) {
+    const plantilla = await this.findOne(id, estudioId);
+    return this.adjuntoModel
+      .find({ tareaId: plantilla._id, estudioId })
+      .sort({ createdAt: -1 })
+      .exec();
+  }
+
+  private async copiarAdjunto(
+    adjunto: TareaAdjuntoDocument,
+    tarjeta: TareaPresentacionDocument,
+  ): Promise<void> {
+    const copia = await this.adjuntoModel.create({
+      tareaId: tarjeta._id,
+      nombre: adjunto.nombre,
+      contentType: adjunto.contentType,
+      contenidoBase64: adjunto.contenidoBase64,
+      tamanioBytes: adjunto.tamanioBytes,
+      subidoPor: adjunto.subidoPor,
+      origenAdjuntoId: adjunto._id,
+      estudioId: adjunto.estudioId,
+    });
+    if (esImagen(adjunto.contentType)) {
+      tarjeta.portadaAdjuntoId = copia._id;
+      tarjeta.portadaColor = undefined;
+      await tarjeta.save();
+    }
+  }
+
+  /** Lo suma a la tarea programada y a sus tarjetas abiertas ya creadas. */
+  async addAdjunto(
+    id: string,
+    dto: CreateTareaAdjuntoDto,
+    estudioId: Types.ObjectId,
+    subidoPor?: Types.ObjectId,
+  ) {
+    const plantilla = await this.findOne(id, estudioId);
+    const adjunto = await this.adjuntoModel.create({
+      tareaId: plantilla._id,
+      nombre: dto.nombre,
+      contentType: dto.contentType,
+      contenidoBase64: dto.contenidoBase64,
+      tamanioBytes: dto.tamanioBytes,
+      subidoPor,
+      estudioId,
+    });
+    for (const tarjeta of await this.tarjetasAbiertas(plantilla)) {
+      await this.copiarAdjunto(adjunto, tarjeta);
+    }
+    return adjunto;
+  }
+
+  /** Lo saca de la tarea programada y de sus tarjetas abiertas (los subidos a mano no se tocan). */
+  async removeAdjunto(id: string, adjuntoId: string, estudioId: Types.ObjectId): Promise<void> {
+    const plantilla = await this.findOne(id, estudioId);
+    const adjunto = Types.ObjectId.isValid(adjuntoId)
+      ? await this.adjuntoModel
+          .findOne({ _id: adjuntoId, tareaId: plantilla._id, estudioId })
+          .exec()
+      : null;
+    if (!adjunto) throw new NotFoundException('Adjunto no encontrado');
+    await adjunto.deleteOne();
+
+    for (const tarjeta of await this.tarjetasAbiertas(plantilla)) {
+      const copias = await this.adjuntoModel
+        .find({ tareaId: tarjeta._id, origenAdjuntoId: adjunto._id, estudioId })
+        .exec();
+      if (copias.length === 0) continue;
+      await this.adjuntoModel.deleteMany({ _id: { $in: copias.map((c) => c._id) } }).exec();
+      if (copias.some((c) => tarjeta.portadaAdjuntoId?.equals(c._id))) {
+        const restantes = await this.adjuntoModel
+          .find({ tareaId: tarjeta._id, estudioId })
+          .sort({ createdAt: -1 })
+          .exec();
+        tarjeta.portadaAdjuntoId = restantes.find((a) => esImagen(a.contentType))?._id;
+        await tarjeta.save();
+      }
+    }
+  }
+
+  /**
+   * Lleva a las tarjetas abiertas SOLO lo que cambió en la tarea programada (comparando con
+   * `antes`): lo que alguien le tocó a mano a la tarjeta en el tablero y no se cambió acá, queda.
+   * En etiquetas, asignados y checklist se conserva además lo que la tarjeta sumó por su cuenta,
+   * y del checklist lo ya tildado.
+   */
+  private async actualizarTarjetasAbiertas(
+    plantilla: TareaAutomaticaDocument,
+    antes: Foto,
+  ): Promise<void> {
+    const ahora = fotoDe(plantilla);
+    const cambio = (campo: keyof Foto) =>
+      JSON.stringify(antes[campo] ?? null) !== JSON.stringify(ahora[campo] ?? null);
+    if (!(Object.keys(ahora) as (keyof Foto)[]).some(cambio)) return;
+
+    for (const tarjeta of await this.tarjetasAbiertas(plantilla)) {
+      if (cambio('titulo')) tarjeta.titulo = plantilla.titulo;
+      if (cambio('descripcion')) tarjeta.descripcion = plantilla.descripcion;
+      if (cambio('clienteId')) tarjeta.clienteId = plantilla.clienteId;
+      if (cambio('jurisdiccion')) tarjeta.jurisdiccion = plantilla.jurisdiccion;
+      if (cambio('prioridad')) tarjeta.prioridad = plantilla.prioridad;
+      if (cambio('portadaColor')) tarjeta.portadaColor = plantilla.portadaColor;
+      if (cambio('etiquetas')) {
+        const deAntes = new Set(antes.etiquetas.map((e) => e.texto));
+        const nuevas = new Set(ahora.etiquetas.map((e) => e.texto));
+        const propias = tarjeta.etiquetas.filter(
+          (e) => !deAntes.has(e.texto) && !nuevas.has(e.texto),
+        );
+        tarjeta.etiquetas = [
+          ...ahora.etiquetas,
+          ...propias.map((e) => ({ texto: e.texto, color: e.color })),
+        ];
+      }
+      if (cambio('asignados')) {
+        const propios = tarjeta.asignados.filter(
+          (a) => !antes.asignados.includes(a.toString()) && !ahora.asignados.includes(a.toString()),
+        );
+        tarjeta.asignados = [...plantilla.asignados, ...propios];
+      }
+      if (cambio('checklist')) {
+        const hechos = new Set(tarjeta.checklist.filter((i) => i.completado).map((i) => i.texto));
+        const propios = tarjeta.checklist.filter(
+          (i) => !antes.checklist.includes(i.texto) && !ahora.checklist.includes(i.texto),
+        );
+        tarjeta.checklist = [
+          ...ahora.checklist.map((texto) => ({ texto, completado: hechos.has(texto) })),
+          ...propios.map((i) => ({ texto: i.texto, completado: i.completado })),
+        ];
+      }
+      if (cambio('fechas')) {
+        const { fechaDesde, fechaHasta } = fechasDeLaTarjeta(plantilla, tarjeta.periodo);
+        tarjeta.fechaDesde = fechaDesde;
+        tarjeta.fechaHasta = fechaHasta;
+      }
       await tarjeta.save();
     }
   }
@@ -223,7 +371,7 @@ export class TareasAutomaticasService {
       const posicion = await this.tareaModel
         .countDocuments({ estudioId: plantilla.estudioId, estado: EstadoTarea.PENDIENTE })
         .exec();
-      await this.tareaModel.create({
+      const tarjeta = await this.tareaModel.create({
         ...(plantilla.clienteId ? { clienteId: plantilla.clienteId } : {}),
         titulo: plantilla.titulo,
         descripcion: plantilla.descripcion,
@@ -240,6 +388,12 @@ export class TareasAutomaticasService {
         tareaAutomaticaId: plantilla._id,
         estudioId: plantilla.estudioId,
       });
+      // Del más viejo al más nuevo: la última imagen queda de portada, igual que en el tablero.
+      const adjuntos = await this.adjuntoModel
+        .find({ tareaId: plantilla._id, estudioId: plantilla.estudioId })
+        .sort({ createdAt: 1 })
+        .exec();
+      for (const adjunto of adjuntos) await this.copiarAdjunto(adjunto, tarjeta);
       await this.plantillaModel
         .updateOne({ _id: plantilla._id }, { $addToSet: { periodosGenerados: periodo } })
         .exec();
