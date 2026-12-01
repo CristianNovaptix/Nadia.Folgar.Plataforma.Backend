@@ -56,13 +56,14 @@ describe('RealtimeGateway', () => {
   });
 
   it('une al socket a la room de su estudio si el token es válido', () => {
-    jwtServiceMock.verify.mockReturnValue({ estudioId: 'estudio-1' });
+    jwtServiceMock.verify.mockReturnValue({ estudioId: 'estudio-1', userId: 'user-1' });
     const gateway = buildGateway();
     const socket = buildSocket('token-bueno');
 
     gateway.handleConnection(socket as unknown as Socket);
 
     expect(socket.join).toHaveBeenCalledWith('estudio:estudio-1');
+    expect(socket.join).toHaveBeenCalledWith('usuario:user-1');
     expect(socket.disconnect).not.toHaveBeenCalled();
   });
 
@@ -74,5 +75,15 @@ describe('RealtimeGateway', () => {
     gateway.emitToEstudio('estudio-1', 'extracto:procesado', { extractoId: 'x' });
 
     expect(toMock).toHaveBeenCalledWith('estudio:estudio-1');
+  });
+
+  it('emitToUsuario emite el evento solo a la room de ese usuario', () => {
+    const gateway = buildGateway();
+    const toMock = jest.fn().mockReturnValue({ emit: jest.fn() });
+    (gateway as unknown as { server: { to: jest.Mock } }).server = { to: toMock };
+
+    gateway.emitToUsuario('user-1', 'agenda:actualizada', {});
+
+    expect(toMock).toHaveBeenCalledWith('usuario:user-1');
   });
 });

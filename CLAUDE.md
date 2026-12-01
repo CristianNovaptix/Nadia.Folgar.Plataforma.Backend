@@ -253,6 +253,44 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   historial del cliente (el módulo no depende de `inicio`). Credenciales OAuth: proyecto GCP
   `folgar-gestion` (org Novaptix), mismas variables `GOOGLE_OAUTH_*` que el login social.
   Cubierto en `google-calendar.service.spec.ts`.
+- **01-12-2026 — Google Calendar: calendario propio por usuaria, invitaciones y push**
+  (pedido explícito, probado primero en QA). Cada usuaria ve en su Agenda SU Google Calendar
+  (`GET /google-calendar/eventos?desde&hasta`, en vivo contra Google, `singleEvents=true`; se
+  excluyen los eventos que publicó la plataforma y los que rechazó).
+  - **Reuniones como invitaciones**: ya no se crea una copia por participante. Un solo evento en el
+    calendario de quien la creó (o del primer participante con la cuenta conectada), con el resto
+    como `attendees` y `sendUpdates=all` — Google manda la invitación. `Reunion.googleEventos` queda
+    con una sola entrada `{ userId, eventId, organizador: true }`; las entradas sin `organizador`
+    (esquema anterior) se borran sin avisar (`sendUpdates=none`) la próxima vez que se sincroniza
+    la reunión. Al actualizar se conservan las respuestas (RSVP) ya dadas. El evento lleva
+    `extendedProperties.shared.folgarReunionId` (la Agenda no la repite como evento de Google).
+    Cambios hechos en Google por la organizadora (hora/título/ubicación) actualizan la reunión
+    SIN volver a escribir en Google (Google ya avisó a los invitados); si lo borra, va a la papelera;
+    invitadas que rechazan desde Google dejan de ser miembros.
+  - **Push** (`GOOGLE_CALENDAR_WEBHOOK_URL`, https pública): un canal `events.watch` por cuenta
+    (`GoogleCalendarCuenta.canalId/canalToken/canalResourceId/canalExpira`, TTL 7 días, se renueva
+    con `@Cron` cada hora si le queda < 24 h). Google avisa a `POST /google-calendar/notificaciones`
+    (público, `@SkipThrottle`, siempre 200; valida canal + token con `timingSafeEqual`); se espera
+    2 s para juntar avisos y se leen los cambios con el `syncToken`. Después se emite por socket
+    `agenda:actualizada` a la room `usuario:<id>` (nueva en `RealtimeGateway`) y, si cambió una
+    reunión, a la del estudio. El cron de cada 2 min queda de respaldo: con push vigente solo
+    relee una cuenta si pasaron 15 min. Sin la variable (local) no hay push.
+  - **Vencimientos, tareas y feriados** (`GoogleCalendarAgendaService`, `@Cron` cada 5 min y al
+    conectar): eventos de todo el día, transparentes, con `extendedProperties.private.folgarTipo`.
+    A quién: tareas que vencen sin presentar → asignadas, si no hay las que tienen el cliente a
+    cargo, si no la titular; vencimientos → `Cliente.responsableIds` + responsable titular
+    (`responsableTitularId` o `User.esTitular`); feriados nacionales (`feriados-argentina.ts`,
+    mismo cálculo que el Frontend) + `Feriado` manuales → todas. Ventana: 7 días atrás a 120
+    adelante. `GoogleCalendarPublicacion` guarda qué se publicó (`hash` de título/fecha/descripción
+    → solo se reescribe si cambió); si la usuaria lo borra desde Google queda `descartado`. Máximo
+    100 escrituras por cuenta y vuelta (la titular puede tener cientos); 429/403 corta la vuelta.
+    Solo personal del estudio (usuarios con `clienteId` no). Al desconectar se borra todo lo publicado.
+  - `GoogleCalendarCuenta.requiereReconexion`: Google rechazó el refresh token (`invalid_grant`) —
+    ojo: con la app en modo "Prueba" en Google Cloud los refresh tokens vencen a los 7 días. Se deja
+    de intentar y el Frontend muestra "Reconectar Google". Access tokens cacheados en memoria.
+  Cubierto en `google-calendar.service.spec.ts`, `google-calendar-agenda.service.spec.ts` y
+  `realtime.gateway.spec.ts`. Ambiente QA: Heroku `folgar-qa` (rama `qa`, auto deploy),
+  `https://folgar-qa-8b6a299441bf.herokuapp.com`; Frontend en la rama `qa` de Amplify.
 
 ## Finanzas: pedidos de la dueña del estudio (19-11-2026)
 

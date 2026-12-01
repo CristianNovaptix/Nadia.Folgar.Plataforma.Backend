@@ -33,12 +33,26 @@ export class Reunion {
   @Prop({ default: false, index: true })
   enPapelera: boolean;
 
-  /** Evento creado en el Google Calendar de cada participante con la cuenta sincronizada. */
+  /**
+   * Evento de Google Calendar de la reunión. Desde el 01-12-2026 hay uno solo:
+   * el del organizador (`organizador: true`, quien la creó si tiene la cuenta
+   * conectada), con el resto de los participantes como invitados — Google les
+   * manda la invitación y la agenda en su propio calendario. Las entradas sin
+   * `organizador` son copias sueltas del esquema anterior (un evento por
+   * participante): se borran la próxima vez que se sincroniza la reunión.
+   */
   @Prop({
-    type: [{ _id: false, userId: { type: SchemaTypes.ObjectId, ref: 'User' }, eventId: String }],
+    type: [
+      {
+        _id: false,
+        userId: { type: SchemaTypes.ObjectId, ref: 'User' },
+        eventId: String,
+        organizador: Boolean,
+      },
+    ],
     default: [],
   })
-  googleEventos: Array<{ userId: Types.ObjectId; eventId: string }>;
+  googleEventos: Array<{ userId: Types.ObjectId; eventId: string; organizador?: boolean }>;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Estudio', required: true, index: true })
   estudioId: Types.ObjectId;

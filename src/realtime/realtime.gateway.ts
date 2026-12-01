@@ -9,6 +9,10 @@ function roomDeEstudio(estudioId: string): string {
   return `estudio:${estudioId}`;
 }
 
+function roomDeUsuario(userId: string): string {
+  return `usuario:${userId}`;
+}
+
 /**
  * Push en tiempo real hacia el Frontend (arranca con el caso de "extracto
  * terminó de procesarse" — ver `ExtractosIaProcessor` — pero queda genérico
@@ -51,6 +55,8 @@ export class RealtimeGateway implements OnGatewayConnection {
         secret: this.configService.get<string>('JWT_SECRET'),
       });
       void client.join(roomDeEstudio(payload.estudioId));
+      // Room propia del usuario: avisos que son solo suyos (ej. cambió su Google Calendar).
+      if (payload.userId) void client.join(roomDeUsuario(payload.userId));
     } catch {
       this.logger.warn(`Conexión WS rechazada: token inválido o expirado`);
       client.disconnect(true);
@@ -59,5 +65,9 @@ export class RealtimeGateway implements OnGatewayConnection {
 
   emitToEstudio(estudioId: string, event: string, payload: unknown): void {
     this.server.to(roomDeEstudio(estudioId)).emit(event, payload);
+  }
+
+  emitToUsuario(userId: string, event: string, payload: unknown): void {
+    this.server.to(roomDeUsuario(userId)).emit(event, payload);
   }
 }
