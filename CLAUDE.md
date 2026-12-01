@@ -281,3 +281,26 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   `CreateClienteDto` lo sigue exigiendo en el alta normal.
 - Carga a mano desde "Listado de clientes Noviembre 2026.xls": datos faltantes y claves
   ARCA/ARBA/AGIP cifradas. Solo los que tienen `credencialesArca.usuario` entran en `sincronizarTodos`.
+
+## Tareas automáticas (01-12-2026)
+
+- Pedido explícito: Configuración → "Tareas" del Frontend. `TareaAutomatica`
+  (`iva-tareas/schemas/tarea-automatica.schema.ts`) es una tarea que se repite sola: mismos datos
+  que una tarjeta (título, descripción, cliente opcional, etiquetas, prioridad, asignados,
+  checklist, portada) + `meses` (vacío = todos), `diaInicio` (día en que se crea, default 1),
+  `diaVencimiento` (31 = fin de mes) o `semanaVencimiento` + `diaSemanaVencimiento` (ej. 1.º
+  viernes), y `pausada`. `GET/POST/PATCH/DELETE /tareas-automaticas` (permisos `configuracion.*`).
+- `TareasAutomaticasService.generar` (cron todos los días 1:05 y al crear/editar una) crea la
+  tarjeta del mes con `tareaAutomaticaId`. No repite: `periodosGenerados` guarda los meses ya
+  creados, así que borrar la tarjeta no la vuelve a crear. Editar la tarea actualiza sus tarjetas
+  del mes en curso en adelante que no estén presentadas ni en la papelera (conserva lo tildado del
+  checklist). Pausar o eliminar deja de crearlas; las ya creadas quedan.
+- `TareaPresentacion.clienteId` pasó a opcional (tareas generales del estudio). Los listados
+  devuelven `CLIENTE_ESTUDIO` (`_id: '__estudio__'`) en vez de `null`, para que un Frontend viejo
+  abierto no se rompa; el Frontend actual lo reconoce y lo trata como "sin cliente".
+- Carga a mano desde "Tareas mensuales Noviembre 2026.xls": 133 tareas (116 con cliente y
+  responsable, una por fila de las hojas VEPs monotributo/autónomos, Facturas clientes, Anticipos
+  sociedades, Anticipos G.P.F e IVA diferido; 17 generales de la hoja ACTIVIDADES, sin cliente,
+  cargadas en pausa). Afuera: clientes inactivos o que no existen (Hualpa, Bencart Adelaida,
+  Agrocentral, Fleitas Antonella, La Mueblería On Line), la hoja "Facturas solicitadas" (a pedido)
+  y las deudas de monotributo.

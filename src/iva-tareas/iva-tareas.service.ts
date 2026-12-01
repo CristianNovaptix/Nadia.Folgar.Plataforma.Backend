@@ -12,6 +12,7 @@ import {
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { PaginatedResult } from '../common/dto/pagination-query.dto';
 import {
+  CLIENTE_ESTUDIO,
   ChecklistItem,
   Etiqueta,
   EstadoTarea,
@@ -456,8 +457,10 @@ export class IvaTareasService {
         ? portadaPorId.get(tarea.portadaAdjuntoId.toString())
         : undefined;
 
+      const datos = tarea.toObject() as unknown as Record<string, unknown>;
       return {
-        ...(tarea.toObject() as unknown as Record<string, unknown>),
+        ...datos,
+        clienteId: datos.clienteId ?? CLIENTE_ESTUDIO,
         adjuntosCount: conteoPorTarea.get(tarea._id.toString()) ?? 0,
         portadaAdjunto: portada
           ? { contentType: portada.contentType, contenidoBase64: portada.contenidoBase64 }

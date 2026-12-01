@@ -10,6 +10,9 @@ import {
 } from '../regimenes-fiscales/schemas/regimen-fiscal-config.schema';
 import { TareaPresentacion, TareaPresentacionSchema } from './schemas/tarea-presentacion.schema';
 import { TareaAdjunto, TareaAdjuntoSchema } from './schemas/tarea-adjunto.schema';
+import { TareaAutomatica, TareaAutomaticaSchema } from './schemas/tarea-automatica.schema';
+import { TareasAutomaticasService } from './tareas-automaticas.service';
+import { TareasAutomaticasController } from './tareas-automaticas.controller';
 import { IvaTareasService } from './iva-tareas.service';
 import { IvaTareasController } from './iva-tareas.controller';
 import { AlertasTareasController } from './alertas-tareas.controller';
@@ -40,15 +43,17 @@ import { OpenAiTareasDocumentoAdapter } from './adapters/openai-tareas-documento
     MongooseModule.forFeature([
       { name: TareaPresentacion.name, schema: TareaPresentacionSchema },
       { name: TareaAdjunto.name, schema: TareaAdjuntoSchema },
+      { name: TareaAutomatica.name, schema: TareaAutomaticaSchema },
       { name: Cliente.name, schema: ClienteSchema },
       { name: User.name, schema: UserSchema },
       { name: RegimenFiscalConfig.name, schema: RegimenFiscalConfigSchema },
       { name: AlertaTareaEstado.name, schema: AlertaTareaEstadoSchema },
     ]),
   ],
-  controllers: [IvaTareasController, AlertasTareasController],
+  controllers: [IvaTareasController, AlertasTareasController, TareasAutomaticasController],
   providers: [
     IvaTareasService,
+    TareasAutomaticasService,
     AlertasTareasService,
     DocumentoTextoExtractorService,
     {

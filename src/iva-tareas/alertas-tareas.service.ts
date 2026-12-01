@@ -6,7 +6,11 @@ import {
   AlertaTareaEstado,
   AlertaTareaEstadoDocument,
 } from './schemas/alerta-tarea-estado.schema';
-import { TareaPresentacion, TareaPresentacionDocument } from './schemas/tarea-presentacion.schema';
+import {
+  CLIENTE_ESTUDIO,
+  TareaPresentacion,
+  TareaPresentacionDocument,
+} from './schemas/tarea-presentacion.schema';
 import { UpdateAlertaTareaDto } from './dto/update-alerta-tarea.dto';
 
 export interface AlertaTarea {
@@ -45,7 +49,8 @@ export class AlertasTareasService {
         leida: vigente?.leida ?? false,
         enPapelera: vigente?.enPapelera ?? false,
       };
-      return [{ ...tarea.toJSON(), alerta }];
+      const datos = tarea.toJSON();
+      return [{ ...datos, clienteId: datos.clienteId ?? CLIENTE_ESTUDIO, alerta }];
     });
   }
 

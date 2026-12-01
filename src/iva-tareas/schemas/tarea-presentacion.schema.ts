@@ -73,8 +73,9 @@ export const EtiquetaSchema = SchemaFactory.createForClass(Etiqueta);
  */
 @Schema(baseSchemaOptions)
 export class TareaPresentacion {
-  @Prop({ type: SchemaTypes.ObjectId, ref: 'Cliente', required: true, index: true })
-  clienteId: Types.ObjectId;
+  /** Sin cliente = tarea general del estudio (las crea Configuración → "Tareas"). */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Cliente', required: false, index: true })
+  clienteId?: Types.ObjectId;
 
   /**
    * Opcional: las tareas de "Importar tareas desde documento" (checklist
@@ -186,11 +187,22 @@ export class TareaPresentacion {
   @Prop({ type: Types.ObjectId, ref: 'User', required: false })
   creadoPor?: Types.ObjectId;
 
+  /** Tarea automática (Configuración → "Tareas") que creó esta tarjeta, si salió de una. */
+  @Prop({ type: Types.ObjectId, ref: 'TareaAutomatica', required: false, index: true })
+  tareaAutomaticaId?: Types.ObjectId;
+
   @Prop({ type: Types.ObjectId, ref: 'Estudio', required: true, index: true })
   estudioId: Types.ObjectId;
 }
 
 export const TareaPresentacionSchema = SchemaFactory.createForClass(TareaPresentacion);
+
+/**
+ * Lo que devuelven los listados en `clienteId` cuando la tarjeta no tiene cliente (tarea del
+ * estudio). Nunca va `null`: una versión vieja del Frontend todavía abierta en algún navegador
+ * daba por hecho que toda tarjeta tiene cliente. El Frontend actual lo reconoce por el `_id`.
+ */
+export const CLIENTE_ESTUDIO = { _id: '__estudio__', nombre: 'Estudio', cuit: '' };
 
 /**
  * Índice compuesto que respalda tanto la consulta principal del Kanban
