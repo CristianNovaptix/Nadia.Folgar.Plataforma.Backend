@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Connection } from 'mongoose';
 import { registroPruebaPlugin } from './common/database/registro-prueba';
+import { alcanceClientesPlugin } from './common/database/alcance-clientes';
 import { RegistroPruebaInterceptor } from './common/interceptors/registro-prueba.interceptor';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -90,6 +91,7 @@ const queueImports = useRedisQueues()
         connectTimeoutMS: 10000,
         connectionFactory: (connection: Connection) => {
           connection.plugin(registroPruebaPlugin);
+          connection.plugin(alcanceClientesPlugin);
           return connection;
         },
       }),

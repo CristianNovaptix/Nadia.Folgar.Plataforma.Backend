@@ -1,3 +1,4 @@
+import { sinAlcanceClientes } from '../common/database/alcance-clientes';
 import {
   BadRequestException,
   ConflictException,
@@ -275,7 +276,7 @@ export class ClientesService {
     if (excluirClienteId) {
       filter._id = { $ne: excluirClienteId };
     }
-    const existente = await this.clienteModel.findOne(filter).exec();
+    const existente = await sinAlcanceClientes(() => this.clienteModel.findOne(filter).exec());
     if (existente?.enPapelera) {
       throw new ConflictException(
         `El cliente "${existente.nombre}" con ese email está en la papelera. Podés restaurarlo, o eliminarlo definitivamente de la papelera para crear uno nuevo.`,
@@ -288,7 +289,7 @@ export class ClientesService {
 
   async create(dto: CreateClienteDto, estudioId: Types.ObjectId): Promise<Record<string, unknown>> {
     const cuit = normalizeCuit(dto.cuit);
-    const existing = await this.clienteModel.findOne({ cuit }).exec();
+    const existing = await sinAlcanceClientes(() => this.clienteModel.findOne({ cuit }).exec());
     if (existing?.enPapelera) {
       throw new ConflictException(
         `El cliente "${existing.nombre}" con ese CUIT está en la papelera. Podés restaurarlo, o eliminarlo definitivamente de la papelera para crear uno nuevo.`,

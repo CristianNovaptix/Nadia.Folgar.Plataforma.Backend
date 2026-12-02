@@ -1,4 +1,17 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { veTodosLosClientes } from '../common/database/alcance-clientes';
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Types } from 'mongoose';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -31,39 +44,59 @@ import {
 export class InicioController {
   constructor(private readonly inicioService: InicioService) {}
 
+  /** Gastos e importes del estudio: solo la Contadora (una colaboradora no ve la plata del estudio). */
+  private soloContadora(user: AuthenticatedUser): void {
+    if (!veTodosLosClientes(user)) {
+      throw new ForbiddenException('Solo la Contadora puede ver los gastos e importes del estudio');
+    }
+  }
+
   @Get('gastos')
   @Permissions(PERMISSIONS.FACTURACION_READ)
   findGastos(@Query() query: QueryPeriodoDto, @CurrentUser() user: AuthenticatedUser) {
+    this.soloContadora(user);
     return this.inicioService.findGastos(query.periodo, new Types.ObjectId(user.estudioId));
   }
 
   @Post('gastos')
   @Permissions(PERMISSIONS.FACTURACION_WRITE)
   createGasto(@Body() dto: CreateGastoDto, @CurrentUser() user: AuthenticatedUser) {
+    this.soloContadora(user);
     return this.inicioService.createGasto(dto, new Types.ObjectId(user.estudioId));
   }
 
   @Post('gastos/copiar-mes-anterior')
   @Permissions(PERMISSIONS.FACTURACION_WRITE)
   copiarGastos(@Body() dto: QueryPeriodoDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.inicioService.copiarGastosMesAnterior(dto.periodo, new Types.ObjectId(user.estudioId));
+    this.soloContadora(user);
+    return this.inicioService.copiarGastosMesAnterior(
+      dto.periodo,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 
   @Patch('gastos/:id')
   @Permissions(PERMISSIONS.FACTURACION_WRITE)
-  updateGasto(@Param('id') id: string, @Body() dto: UpdateGastoDto, @CurrentUser() user: AuthenticatedUser) {
+  updateGasto(
+    @Param('id') id: string,
+    @Body() dto: UpdateGastoDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    this.soloContadora(user);
     return this.inicioService.updateGasto(id, dto, new Types.ObjectId(user.estudioId));
   }
 
   @Delete('gastos/:id')
   @Permissions(PERMISSIONS.FACTURACION_WRITE)
   deleteGasto(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    this.soloContadora(user);
     return this.inicioService.deleteGasto(id, new Types.ObjectId(user.estudioId));
   }
 
   @Get('importes-manuales')
   @Permissions(PERMISSIONS.FACTURACION_READ)
   findImportes(@CurrentUser() user: AuthenticatedUser) {
+    this.soloContadora(user);
     return this.inicioService.findImportesManuales(new Types.ObjectId(user.estudioId));
   }
 
@@ -74,6 +107,7 @@ export class InicioController {
     @Body() dto: UpsertImporteManualDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    this.soloContadora(user);
     return this.inicioService.upsertImporteManual(periodo, dto, new Types.ObjectId(user.estudioId));
   }
 
@@ -116,8 +150,17 @@ export class InicioController {
 
   @Patch('reuniones/:id')
   @Permissions(PERMISSIONS.CLIENTES_WRITE)
-  updateReunion(@Param('id') id: string, @Body() dto: UpdateReunionDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.inicioService.updateReunion(id, dto, new Types.ObjectId(user.estudioId), user.userId);
+  updateReunion(
+    @Param('id') id: string,
+    @Body() dto: UpdateReunionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.inicioService.updateReunion(
+      id,
+      dto,
+      new Types.ObjectId(user.estudioId),
+      user.userId,
+    );
   }
 
   @Delete('reuniones/:id')
@@ -141,8 +184,17 @@ export class InicioController {
 
   @Patch('feriados/:id')
   @Permissions(PERMISSIONS.CLIENTES_READ)
-  updateFeriado(@Param('id') id: string, @Body() dto: CreateFeriadoDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.inicioService.updateFeriado(id, dto, new Types.ObjectId(user.estudioId), user.roles);
+  updateFeriado(
+    @Param('id') id: string,
+    @Body() dto: CreateFeriadoDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.inicioService.updateFeriado(
+      id,
+      dto,
+      new Types.ObjectId(user.estudioId),
+      user.roles,
+    );
   }
 
   @Delete('feriados/:id')
