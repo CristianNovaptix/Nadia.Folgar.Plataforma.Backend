@@ -54,7 +54,8 @@ export class InicioController {
   @Get('gastos')
   @Permissions(PERMISSIONS.FACTURACION_READ)
   findGastos(@Query() query: QueryPeriodoDto, @CurrentUser() user: AuthenticatedUser) {
-    this.soloContadora(user);
+    // Una colaboradora recibe la lista vacía (no un error): no ve la plata del estudio.
+    if (!veTodosLosClientes(user)) return [];
     return this.inicioService.findGastos(query.periodo, new Types.ObjectId(user.estudioId));
   }
 
@@ -96,7 +97,8 @@ export class InicioController {
   @Get('importes-manuales')
   @Permissions(PERMISSIONS.FACTURACION_READ)
   findImportes(@CurrentUser() user: AuthenticatedUser) {
-    this.soloContadora(user);
+    // Una colaboradora recibe la lista vacía (no un error): no ve la plata del estudio.
+    if (!veTodosLosClientes(user)) return [];
     return this.inicioService.findImportesManuales(new Types.ObjectId(user.estudioId));
   }
 
