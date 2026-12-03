@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { alcanceClientesContext } from '../common/database/alcance-clientes';
 import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model, Types } from 'mongoose';
@@ -34,6 +35,13 @@ function fotoDe(p: TareaAutomaticaDocument) {
     ]),
   };
 }
+
+/**
+ * La colaboradora ve solo las tareas programadas de sus clientes (el filtro por cliente lo pone
+ * `alcanceClientesPlugin`); las del estudio, sin cliente, quedan para la Contadora.
+ */
+const soloConCliente = (): FilterQuery<TareaAutomaticaDocument> =>
+  alcanceClientesContext.getStore() ? { clienteId: { $ne: null } } : {};
 
 const esImagen = (contentType: string) => contentType.startsWith('image/');
 
@@ -145,7 +153,7 @@ export class TareasAutomaticasService {
 
   findAll(estudioId: Types.ObjectId) {
     return this.plantillaModel
-      .find({ estudioId })
+      .find({ estudioId, ...soloConCliente() })
       .sort({ createdAt: 1, _id: 1 })
       .populate('clienteId', 'nombre cuit')
       .populate('asignados', 'nombre')
@@ -154,7 +162,7 @@ export class TareasAutomaticasService {
 
   private async findOne(id: string, estudioId: Types.ObjectId): Promise<TareaAutomaticaDocument> {
     const plantilla = Types.ObjectId.isValid(id)
-      ? await this.plantillaModel.findOne({ _id: id, estudioId }).exec()
+      ? await this.plantillaModel.findOne({ _id: id, estudioId, ...soloConCliente() }).exec()
       : null;
     if (!plantilla) throw new NotFoundException('Tarea automática no encontrada');
     return plantilla;
@@ -195,6 +203,11 @@ export class TareasAutomaticasService {
       plantilla.diaSemanaVencimiento = dto.diaSemanaVencimiento ?? undefined;
     }
     if (dto.pausada !== undefined) plantilla.pausada = dto.pausada;
+
+    const alcance = alcanceClientesContext.getStore();
+    if (alcance && !alcance.clienteIds.some((id) => id.equals(plantilla.clienteId))) {
+      throw new BadRequestException('Elegí uno de tus clientes a cargo para esta tarea.');
+    }
   }
 
   /** La da de alta y, si le toca este mes, crea ya su tarjeta en el tablero. */
