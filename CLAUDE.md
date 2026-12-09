@@ -383,3 +383,24 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
 - También usa los permisos del tablero de la colaboradora ("Tareas programadas"):
   `/tareas-automaticas` pasó de `configuracion.*` a `iva-tareas.*` (03-12-2026) y la colaboradora
   ve y edita solo las de sus clientes, nunca las del estudio (sin cliente).
+
+## Percepciones ARBA (09-12-2026)
+
+- Pedido explícito: armar sin carga a mano la DDJJ de percepciones de IIBB en ARBA de un cliente
+  agente de percepción (caso real: Seguridad Privada G.R., actividad 7 mensual devengado). ARCA
+  trae el importe percibido pero no la base ni la alícuota; ARBA rechaza si no cierran. El lote lo
+  arma el Frontend (ver su CLAUDE.md); acá solo se guarda.
+- `/percepciones-arba` (`src/arca-sync/percepciones-arba.*`, permisos `notificaciones.read`/`write`):
+  `GET :clienteId/:periodo?cuit=` devuelve el mes guardado (`PercepcionesArbaMes`: `alicuotas` del
+  padrón por CUIT del comprador, `ventas` subidas del CSV de ARCA, `ediciones` por comprobante) y
+  `alicuotasAnteriores` (la última alícuota usada para cada comprador, para sugerirla).
+  `PUT` guarda solo lo que se manda; `ventas: null` vuelve a lo sincronizado.
+- **Facturas en PDF o fotos (09-12-2026)**: `PercepcionesArbaPagina` (una por página subida:
+  archivo, número de página, imagen JPEG en base64 con `select: false`, `facturas` leídas, `error`).
+  `POST :clienteId/:periodo/paginas` guarda la página y la lee con `PercepcionesArbaLectorService`
+  (visión, motor del estudio vía `AiProviderResolverService`, Anthropic u OpenAI; `normalizar`
+  arma el código de ARCA y separa la percepción de Buenos Aires de las de otras jurisdicciones).
+  Si la IA falla, la página queda con `error` y se reintenta con `POST :clienteId/paginas/:id/leer`.
+  `PUT :clienteId/paginas/:id/facturas` (correcciones), `GET :clienteId/paginas/:id/imagen`,
+  `DELETE :clienteId/:periodo/archivos?cuit&archivo`. El `GET` del mes suma `paginas` (sin imagen).
+
