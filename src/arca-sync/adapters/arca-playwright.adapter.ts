@@ -1,3 +1,4 @@
+import './playwright-env';
 import { Injectable, Logger } from '@nestjs/common';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
 import {
