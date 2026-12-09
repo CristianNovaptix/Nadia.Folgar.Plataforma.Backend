@@ -22,6 +22,21 @@ import { PercepcionesArbaService } from './percepciones-arba.service';
 export class PercepcionesArbaController {
   constructor(private readonly percepcionesArbaService: PercepcionesArbaService) {}
 
+  /** Los meses trabajados del agente (`cuit`), del más nuevo al más viejo. */
+  @Get(':clienteId')
+  @Permissions(PERMISSIONS.NOTIFICACIONES_READ)
+  listarMeses(
+    @Param('clienteId') clienteId: string,
+    @Query('cuit') cuit: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.percepcionesArbaService.listarMeses(
+      clienteId,
+      cuit,
+      new Types.ObjectId(user.estudioId),
+    );
+  }
+
   /** Sube una página (o foto) de las facturas del mes y la lee con IA. */
   @Post(':clienteId/:periodo/paginas')
   @Permissions(PERMISSIONS.NOTIFICACIONES_WRITE)
@@ -130,6 +145,7 @@ export class PercepcionesArbaController {
       periodo,
       dto,
       new Types.ObjectId(user.estudioId),
+      user,
     );
   }
 }

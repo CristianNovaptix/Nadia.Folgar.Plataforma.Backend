@@ -66,6 +66,70 @@ describe('PercepcionesArbaService', () => {
     expect(mesModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
+  it('lista los meses trabajados, del más nuevo al más viejo', async () => {
+    mesModel.find.mockReturnValue({
+      lean: (): unknown =>
+        exec([
+          { periodo: '2026-10', updatedAt: new Date('2026-11-05') },
+          {
+            periodo: '2026-11',
+            updatedAt: new Date('2026-12-01'),
+            confirmacion: { cantidad: 26 },
+          },
+        ]),
+    });
+    paginaModel.aggregate = jest.fn().mockReturnValue(
+      exec([
+        {
+          _id: '2026-11',
+          archivos: ['a.pdf', 'b.jpg'],
+          paginas: 27,
+          conError: 1,
+          comprobantes: 26,
+          actualizado: new Date('2026-12-09'),
+        },
+      ]),
+    );
+
+    const r = await service.listarMeses(String(cliente._id), '30708952555', estudioId);
+
+    expect(r.map((m) => m.periodo)).toEqual(['2026-11', '2026-10']);
+    expect(r[0]).toMatchObject({
+      archivos: 2,
+      paginas: 27,
+      paginasConError: 1,
+      confirmacion: { cantidad: 26 },
+      actualizado: new Date('2026-12-09'),
+    });
+    expect(r[1]).toMatchObject({ archivos: 0, confirmacion: null });
+  });
+
+  it('la confirmación guarda quién y cuándo; null la vuelve a borrador', async () => {
+    mesModel.findOneAndUpdate.mockReturnValue(exec({}));
+    const confirmacion = { huella: 'a'.repeat(32), cantidad: 26, base: 100, percepcion: 1.5 };
+    await service.guardarMes(
+      String(cliente._id),
+      '2026-11',
+      { cuit: '30708952555', confirmacion },
+      estudioId,
+      { userId: 'u1', email: 'colaboradora@folgar.com.ar' },
+    );
+    const set = mesModel.findOneAndUpdate.mock.calls[0][1].$set;
+    expect(set.confirmacion).toMatchObject({
+      ...confirmacion,
+      usuario: 'colaboradora@folgar.com.ar',
+    });
+    expect(set.confirmacion.fecha).toBeInstanceOf(Date);
+
+    await service.guardarMes(
+      String(cliente._id),
+      '2026-11',
+      { cuit: '30708952555', confirmacion: null },
+      estudioId,
+    );
+    expect(mesModel.findOneAndUpdate.mock.calls[1][1].$unset).toEqual({ confirmacion: '' });
+  });
+
   it('ventas: null descarta lo subido sin tocar las alícuotas', async () => {
     mesModel.findOneAndUpdate.mockReturnValue(exec({}));
     await service.guardarMes(

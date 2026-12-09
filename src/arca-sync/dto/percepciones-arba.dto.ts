@@ -1,5 +1,7 @@
+import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsNumber,
   IsInt,
   IsObject,
   IsOptional,
@@ -7,7 +9,23 @@ import {
   Matches,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+
+export class ConfirmacionPercepcionesArbaDto {
+  @Matches(/^[0-9a-f]{32}$/)
+  huella: string;
+
+  @IsInt()
+  @Min(0)
+  cantidad: number;
+
+  @IsNumber()
+  base: number;
+
+  @IsNumber()
+  percepcion: number;
+}
 
 export class GuardarMesPercepcionesArbaDto {
   @Matches(/^\d{11}$/)
@@ -27,6 +45,12 @@ export class GuardarMesPercepcionesArbaDto {
   @IsOptional()
   @IsObject()
   ediciones?: Record<string, Record<string, unknown>>;
+
+  /** La colaboradora confirma el lote; `null` lo vuelve a borrador. Quién y cuándo, del token. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ConfirmacionPercepcionesArbaDto)
+  confirmacion?: ConfirmacionPercepcionesArbaDto | null;
 }
 
 export class LeerPaginaPercepcionesArbaDto {

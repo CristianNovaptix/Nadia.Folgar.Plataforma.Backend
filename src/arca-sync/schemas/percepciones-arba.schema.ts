@@ -36,6 +36,21 @@ export class PercepcionesArbaMes {
   @Prop({ type: SchemaTypes.Mixed, default: {} })
   ediciones: Record<string, Record<string, unknown>>;
 
+  /**
+   * La colaboradora revisó el mes y confirmó el lote. `huella` es el MD5 del .txt del lote
+   * confirmado: si después cambia algo, el Frontend lo vuelve a mostrar como borrador.
+   */
+  @Prop({ type: SchemaTypes.Mixed })
+  confirmacion?: {
+    huella: string;
+    cantidad: number;
+    base: number;
+    percepcion: number;
+    usuarioId: string;
+    usuario: string;
+    fecha: Date;
+  };
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Estudio', required: true, index: true })
   estudioId: Types.ObjectId;
 }

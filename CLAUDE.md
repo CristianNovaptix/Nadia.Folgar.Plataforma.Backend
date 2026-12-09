@@ -403,4 +403,8 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   Si la IA falla, la página queda con `error` y se reintenta con `POST :clienteId/paginas/:id/leer`.
   `PUT :clienteId/paginas/:id/facturas` (correcciones), `GET :clienteId/paginas/:id/imagen`,
   `DELETE :clienteId/:periodo/archivos?cuit&archivo`. El `GET` del mes suma `paginas` (sin imagen).
-
+- **Listado y confirmación (09-12-2026)**: `GET :clienteId?cuit=` (`listarMeses`) devuelve los
+  meses trabajados del agente (páginas agrupadas por mes + `PercepcionesArbaMes`), del más nuevo al
+  más viejo. `PercepcionesArbaMes.confirmacion` (`{ huella, cantidad, base, percepcion, usuarioId,
+  usuario, fecha }`): la colaboradora confirma el lote desde el `PUT` (quién y cuándo salen del
+  token); `confirmacion: null` lo vuelve a borrador.

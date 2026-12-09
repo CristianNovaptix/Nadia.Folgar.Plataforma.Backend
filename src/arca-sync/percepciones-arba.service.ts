@@ -38,6 +38,79 @@ export class PercepcionesArbaService {
   ) {}
 
   /**
+   * Los meses trabajados de un agente, del más nuevo al más viejo: con facturas subidas,
+   * datos guardados o lote confirmado. Para el listado de la pestaña.
+   */
+  async listarMeses(clienteId: string, cuit: string, estudioId: Types.ObjectId) {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    if (!CUIT.test(cuit ?? '')) throw new BadRequestException('El CUIT no es válido.');
+    const filtro = { estudioId, clienteId: cliente._id, cuit };
+    const [meses, paginas] = await Promise.all([
+      this.mesModel
+        .find(filtro, { periodo: 1, confirmacion: 1, updatedAt: 1, ventas: 1 })
+        .lean()
+        .exec(),
+      this.paginaModel
+        .aggregate<{
+          _id: string;
+          archivos: string[];
+          paginas: number;
+          conError: number;
+          comprobantes: number;
+          actualizado: Date;
+        }>([
+          { $match: filtro },
+          {
+            $group: {
+              _id: '$periodo',
+              archivos: { $addToSet: '$archivo' },
+              paginas: { $sum: 1 },
+              conError: { $sum: { $cond: [{ $ifNull: ['$error', false] }, 1, 0] } },
+              comprobantes: { $sum: { $size: { $ifNull: ['$facturas', []] } } },
+              actualizado: { $max: '$updatedAt' },
+            },
+          },
+        ])
+        .exec(),
+    ]);
+    const porPeriodo = new Map<string, Record<string, unknown>>();
+    for (const p of paginas) {
+      porPeriodo.set(p._id, {
+        periodo: p._id,
+        archivos: p.archivos.length,
+        paginas: p.paginas,
+        paginasConError: p.conError,
+        comprobantesLeidos: p.comprobantes,
+        actualizado: p.actualizado,
+      });
+    }
+    for (const m of meses as unknown as Array<{
+      periodo: string;
+      updatedAt: Date;
+      ventas?: unknown;
+      confirmacion?: unknown;
+    }>) {
+      const fila: Record<string, unknown> = porPeriodo.get(m.periodo) ?? {
+        periodo: m.periodo,
+        archivos: 0,
+        paginas: 0,
+        paginasConError: 0,
+        comprobantesLeidos: 0,
+      };
+      const actualizado = fila.actualizado as Date | undefined;
+      porPeriodo.set(m.periodo, {
+        ...fila,
+        csvSubido: Boolean(m.ventas),
+        confirmacion: m.confirmacion ?? null,
+        actualizado: actualizado && actualizado > m.updatedAt ? actualizado : m.updatedAt,
+      });
+    }
+    return [...porPeriodo.values()].sort((a, b) =>
+      String(b.periodo).localeCompare(String(a.periodo)),
+    );
+  }
+
+  /**
    * El mes guardado y las alícuotas que se usaron por última vez para cada
    * comprador en meses anteriores (para sugerirlas: el padrón cambia poco).
    */
@@ -171,6 +244,7 @@ export class PercepcionesArbaService {
     periodo: string,
     dto: GuardarMesPercepcionesArbaDto,
     estudioId: Types.ObjectId,
+    usuario?: { userId: string; email: string },
   ) {
     const cliente = await this.findCliente(clienteId, estudioId);
     this.validar(periodo, dto.cuit);
@@ -187,6 +261,15 @@ export class PercepcionesArbaService {
     if (dto.ventas === null) unset.ventas = '';
     else if (dto.ventas) set.ventas = dto.ventas;
     if (dto.ediciones) set.ediciones = dto.ediciones;
+    if (dto.confirmacion === null) unset.confirmacion = '';
+    else if (dto.confirmacion) {
+      set.confirmacion = {
+        ...dto.confirmacion,
+        usuarioId: usuario?.userId ?? '',
+        usuario: usuario?.email ?? '',
+        fecha: new Date(),
+      };
+    }
     return this.mesModel
       .findOneAndUpdate(
         { estudioId, clienteId: cliente._id, cuit: dto.cuit, periodo },
