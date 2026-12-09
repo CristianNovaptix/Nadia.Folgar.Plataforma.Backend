@@ -15,6 +15,9 @@ import {
 } from './schemas/iva-catedral.schema';
 import { IvaCatedralService } from './iva-catedral.service';
 import { IvaCatedralController } from './iva-catedral.controller';
+import { PercepcionesArbaMes, PercepcionesArbaMesSchema } from './schemas/percepciones-arba.schema';
+import { PercepcionesArbaService } from './percepciones-arba.service';
+import { PercepcionesArbaController } from './percepciones-arba.controller';
 
 /**
  * Sincronización automática con ARCA usando la clave fiscal de cada cliente
@@ -29,12 +32,14 @@ import { IvaCatedralController } from './iva-catedral.controller';
       { name: ArcaSincronizacion.name, schema: ArcaSincronizacionSchema },
       { name: IvaCatedralForma.name, schema: IvaCatedralFormaSchema },
       { name: IvaCatedralMes.name, schema: IvaCatedralMesSchema },
+      { name: PercepcionesArbaMes.name, schema: PercepcionesArbaMesSchema },
     ]),
   ],
-  controllers: [ArcaSyncController, IvaCatedralController],
+  controllers: [ArcaSyncController, IvaCatedralController, PercepcionesArbaController],
   providers: [
     ArcaSyncService,
     IvaCatedralService,
+    PercepcionesArbaService,
     SecretCipherService,
     { provide: ARCA_PORTAL_PORT, useClass: ArcaPlaywrightAdapter },
   ],
