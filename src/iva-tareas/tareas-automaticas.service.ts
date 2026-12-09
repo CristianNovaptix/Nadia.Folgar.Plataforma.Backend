@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { alcanceClientesContext } from '../common/database/alcance-clientes';
 import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model, Types } from 'mongoose';
@@ -35,6 +36,13 @@ function fotoDe(p: TareaAutomaticaDocument) {
   };
 }
 
+/**
+ * La colaboradora ve solo las tareas programadas de sus clientes (el filtro por cliente lo pone
+ * `alcanceClientesPlugin`); las del estudio, sin cliente, quedan para la Contadora.
+ */
+const soloConCliente = (): FilterQuery<TareaAutomaticaDocument> =>
+  alcanceClientesContext.getStore() ? { clienteId: { $ne: null } } : {};
+
 const esImagen = (contentType: string) => contentType.startsWith('image/');
 
 type Recurrencia = Pick<
@@ -42,8 +50,13 @@ type Recurrencia = Pick<
   'meses' | 'diaInicio' | 'diaVencimiento' | 'semanaVencimiento' | 'diaSemanaVencimiento'
 >;
 
-function periodoDe(fecha: Date): string {
-  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}`;
+/** Mes ("YYYY-MM") y día de hoy en Argentina (UTC-3), sin depender de la hora del servidor. */
+export function hoyEnArgentina(ahora: Date = new Date()): { periodo: string; dia: number } {
+  const local = new Date(ahora.getTime() - 3 * 60 * 60 * 1000);
+  return {
+    periodo: `${local.getUTCFullYear()}-${String(local.getUTCMonth() + 1).padStart(2, '0')}`,
+    dia: local.getUTCDate(),
+  };
 }
 
 function periodoSiguiente(periodo: string): string {
@@ -61,6 +74,23 @@ function fechaDelPeriodo(periodo: string, dia: number): Date {
 /** ¿Le toca crear tarjeta en el mes `mes` (1-12)? Sin meses cargados = todos. */
 export function tocaEnElMes(plantilla: Pick<TareaAutomatica, 'meses'>, mes: number): boolean {
   return !plantilla.meses?.length || plantilla.meses.includes(mes);
+}
+
+/**
+ * ¿Le toca crear tarjeta en el período "YYYY-MM"? Con `cadaMeses` 2 o más (ej. cada 60 días) se
+ * cuenta desde `desdePeriodo` sin mirar `meses`; si no, vale la lista de meses.
+ */
+export function tocaEnElPeriodo(
+  plantilla: Pick<TareaAutomatica, 'meses' | 'cadaMeses' | 'desdePeriodo'>,
+  periodo: string,
+): boolean {
+  const [anio, mes] = periodo.split('-').map(Number);
+  const cada = plantilla.cadaMeses ?? 1;
+  if (cada <= 1) return tocaEnElMes(plantilla, mes);
+  if (!plantilla.desdePeriodo) return true;
+  const [anioDesde, mesDesde] = plantilla.desdePeriodo.split('-').map(Number);
+  const pasaron = (anio - anioDesde) * 12 + (mes - mesDesde);
+  return pasaron >= 0 && pasaron % cada === 0;
 }
 
 /** Fecha del N.º día de la semana del período (ej. 1º viernes); `semana` 5 = el último del mes. */
@@ -123,7 +153,7 @@ export class TareasAutomaticasService {
 
   findAll(estudioId: Types.ObjectId) {
     return this.plantillaModel
-      .find({ estudioId })
+      .find({ estudioId, ...soloConCliente() })
       .sort({ createdAt: 1, _id: 1 })
       .populate('clienteId', 'nombre cuit')
       .populate('asignados', 'nombre')
@@ -132,7 +162,7 @@ export class TareasAutomaticasService {
 
   private async findOne(id: string, estudioId: Types.ObjectId): Promise<TareaAutomaticaDocument> {
     const plantilla = Types.ObjectId.isValid(id)
-      ? await this.plantillaModel.findOne({ _id: id, estudioId }).exec()
+      ? await this.plantillaModel.findOne({ _id: id, estudioId, ...soloConCliente() }).exec()
       : null;
     if (!plantilla) throw new NotFoundException('Tarea automática no encontrada');
     return plantilla;
@@ -156,6 +186,12 @@ export class TareasAutomaticasService {
     }
     if (dto.portadaColor !== undefined) plantilla.portadaColor = dto.portadaColor ?? undefined;
     if (dto.meses) plantilla.meses = [...new Set(dto.meses)].sort((a, b) => a - b);
+    if (dto.cadaMeses !== undefined) plantilla.cadaMeses = dto.cadaMeses ?? undefined;
+    if (dto.desdePeriodo !== undefined) plantilla.desdePeriodo = dto.desdePeriodo ?? undefined;
+    // "Cada N meses" sin mes de arranque: cuenta desde el mes en que se eligió.
+    if ((plantilla.cadaMeses ?? 1) > 1 && !plantilla.desdePeriodo) {
+      plantilla.desdePeriodo = hoyEnArgentina().periodo;
+    }
     if (dto.diaInicio !== undefined) plantilla.diaInicio = dto.diaInicio ?? undefined;
     if (dto.diaVencimiento !== undefined) {
       plantilla.diaVencimiento = dto.diaVencimiento ?? undefined;
@@ -167,6 +203,11 @@ export class TareasAutomaticasService {
       plantilla.diaSemanaVencimiento = dto.diaSemanaVencimiento ?? undefined;
     }
     if (dto.pausada !== undefined) plantilla.pausada = dto.pausada;
+
+    const alcance = alcanceClientesContext.getStore();
+    if (alcance && !alcance.clienteIds.some((id) => id.equals(plantilla.clienteId))) {
+      throw new BadRequestException('Elegí uno de tus clientes a cargo para esta tarea.');
+    }
   }
 
   /** La da de alta y, si le toca este mes, crea ya su tarjeta en el tablero. */
@@ -174,7 +215,7 @@ export class TareasAutomaticasService {
     const plantilla = new this.plantillaModel({ estudioId, titulo: dto.titulo });
     this.aplicar(plantilla, dto);
     await plantilla.save();
-    await this.generar(undefined, new Date().getDate(), { _id: plantilla._id });
+    await this.generar(undefined, hoyEnArgentina().dia, { _id: plantilla._id });
     return this.poblada(plantilla._id);
   }
 
@@ -185,7 +226,7 @@ export class TareasAutomaticasService {
     this.aplicar(plantilla, dto);
     await plantilla.save();
     await this.actualizarTarjetasAbiertas(plantilla, antes);
-    await this.generar(undefined, new Date().getDate(), { _id: plantilla._id });
+    await this.generar(undefined, hoyEnArgentina().dia, { _id: plantilla._id });
     return this.poblada(plantilla._id);
   }
 
@@ -204,7 +245,7 @@ export class TareasAutomaticasService {
         tareaAutomaticaId: plantilla._id,
         estado: { $ne: EstadoTarea.PRESENTADO },
         enPapelera: { $ne: true },
-        periodo: { $gte: periodoDe(new Date()) },
+        periodo: { $gte: hoyEnArgentina().periodo },
       })
       .exec();
   }
@@ -354,18 +395,17 @@ export class TareasAutomaticasService {
    * todavía no la tenga. `diaDelMes` deja para más adelante las que se crean otro día.
    */
   async generar(
-    periodo: string = periodoDe(new Date()),
+    periodo: string = hoyEnArgentina().periodo,
     diaDelMes?: number,
     filtro: FilterQuery<TareaAutomaticaDocument> = {},
   ): Promise<number> {
-    const mes = Number(periodo.split('-')[1]);
     const plantillas = await this.plantillaModel
       .find({ ...filtro, pausada: { $ne: true }, periodosGenerados: { $ne: periodo } })
       .exec();
     let creadas = 0;
 
     for (const plantilla of plantillas) {
-      if (!tocaEnElMes(plantilla, mes)) continue;
+      if (!tocaEnElPeriodo(plantilla, periodo)) continue;
       if (diaDelMes !== undefined && diaDelMes < (plantilla.diaInicio ?? 1)) continue;
 
       const posicion = await this.tareaModel
@@ -402,11 +442,14 @@ export class TareasAutomaticasService {
     return creadas;
   }
 
-  /** Todos los días a la 1:05: el día 1 crea las del mes; el resto de los días, las que falten. */
-  @Cron('5 1 * * *')
+  /**
+   * Todos los días apenas empieza el día (00:01, hora de Argentina): el día 1 crea las del mes;
+   * el resto de los días, las que falten.
+   */
+  @Cron('1 0 * * *', { timeZone: 'America/Argentina/Buenos_Aires' })
   async generarCron(): Promise<void> {
-    const hoy = new Date();
-    const creadas = await this.generar(periodoDe(hoy), hoy.getDate());
+    const hoy = hoyEnArgentina();
+    const creadas = await this.generar(hoy.periodo, hoy.dia);
     this.logger.log(`Tareas automáticas: creadas=${creadas}`);
   }
 }

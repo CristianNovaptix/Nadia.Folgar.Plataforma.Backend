@@ -11,7 +11,7 @@ import { TareasAutomaticasService } from './tareas-automaticas.service';
 import { CreateTareaAutomaticaDto, UpdateTareaAutomaticaDto } from './dto/tarea-automatica.dto';
 import { CreateTareaAdjuntoDto } from './dto/create-tarea-adjunto.dto';
 
-/** Vive en Configuración → "Tareas" (Frontend), así que usa los permisos de esa sección. */
+/** Usa los permisos del tablero: la colaboradora también la ve, solo con las de sus clientes. */
 @ApiTags('tareas-automaticas')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -20,19 +20,19 @@ export class TareasAutomaticasController {
   constructor(private readonly service: TareasAutomaticasService) {}
 
   @Get()
-  @Permissions(PERMISSIONS.CONFIGURACION_READ)
+  @Permissions(PERMISSIONS.IVA_TAREAS_READ)
   findAll(@CurrentUser() user: AuthenticatedUser) {
     return this.service.findAll(new Types.ObjectId(user.estudioId));
   }
 
   @Post()
-  @Permissions(PERMISSIONS.CONFIGURACION_WRITE)
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
   create(@Body() dto: CreateTareaAutomaticaDto, @CurrentUser() user: AuthenticatedUser) {
     return this.service.create(dto, new Types.ObjectId(user.estudioId));
   }
 
   @Patch(':id')
-  @Permissions(PERMISSIONS.CONFIGURACION_WRITE)
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
   update(
     @Param('id') id: string,
     @Body() dto: UpdateTareaAutomaticaDto,
@@ -42,19 +42,19 @@ export class TareasAutomaticasController {
   }
 
   @Delete(':id')
-  @Permissions(PERMISSIONS.CONFIGURACION_WRITE)
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
   remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.remove(id, new Types.ObjectId(user.estudioId));
   }
 
   @Get(':id/adjuntos')
-  @Permissions(PERMISSIONS.CONFIGURACION_READ)
+  @Permissions(PERMISSIONS.IVA_TAREAS_READ)
   findAdjuntos(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.findAdjuntos(id, new Types.ObjectId(user.estudioId));
   }
 
   @Post(':id/adjuntos')
-  @Permissions(PERMISSIONS.CONFIGURACION_WRITE)
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
   addAdjunto(
     @Param('id') id: string,
     @Body() dto: CreateTareaAdjuntoDto,
@@ -69,7 +69,7 @@ export class TareasAutomaticasController {
   }
 
   @Delete(':id/adjuntos/:adjuntoId')
-  @Permissions(PERMISSIONS.CONFIGURACION_WRITE)
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
   removeAdjunto(
     @Param('id') id: string,
     @Param('adjuntoId') adjuntoId: string,

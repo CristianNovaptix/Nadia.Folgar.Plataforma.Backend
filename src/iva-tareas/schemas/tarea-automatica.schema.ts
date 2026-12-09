@@ -51,6 +51,16 @@ export class TareaAutomatica {
   @Prop({ type: [Number], default: [] })
   meses: number[];
 
+  /**
+   * Cada cuántos meses se crea la tarjeta (2 = "cada 60 días"). Sin cargar o 1 = se usa `meses`.
+   * Con 2 o más, `meses` no se mira: se cuenta desde `desdePeriodo` ("YYYY-MM").
+   */
+  @Prop({ type: Number, min: 1, max: 12, required: false })
+  cadaMeses?: number;
+
+  @Prop({ type: String, required: false })
+  desdePeriodo?: string;
+
   /** Día del mes en que se crea la tarjeta. Sin cargar = día 1. */
   @Prop({ type: Number, min: 1, max: 31, required: false })
   diaInicio?: number;

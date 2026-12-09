@@ -62,6 +62,8 @@ export interface AnalisisExtractoResultado {
   /** "YYYY-MM-DD" — la fecha "hasta" del extracto, para mostrar el día exacto en el Frontend. */
   fechaHastaDetectada?: string;
   bancoDetectado?: BancoDetectado;
+  /** Hay un cliente del estudio con ese CUIT, lo tenga a cargo o no quien sube el extracto. */
+  clienteExiste?: boolean;
 }
 
 /** Subtotal de movimientos agrupados por concepto (checklist FOLGAR-008: "agrupa en subtotales por concepto"). */
@@ -114,7 +116,15 @@ export class ExtractosIaService {
       return { tieneCapaDeTexto: false };
     }
 
-    return { tieneCapaDeTexto: true, ...this.extractoDeteccionService.detectar(texto) };
+    const deteccion = this.extractoDeteccionService.detectar(texto);
+    const cuit = deteccion.cuitDetectado?.replace(/\D/g, '');
+    // Se consulta directo a la colección (sin el filtro de "solo mis clientes") para poder
+    // avisarle a una colaboradora que ese cliente existe pero es de otro usuario, sin decir de quién.
+    const clientes = cuit ? this.extractoModel.db?.collection('clientes') : undefined;
+    if (!clientes) return { tieneCapaDeTexto: true, ...deteccion };
+    const clienteExiste =
+      (await clientes.countDocuments({ cuit, enPapelera: { $ne: true } }, { limit: 1 })) > 0;
+    return { tieneCapaDeTexto: true, ...deteccion, clienteExiste };
   }
 
   async cargarExtracto(

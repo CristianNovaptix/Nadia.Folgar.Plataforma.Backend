@@ -1,3 +1,4 @@
+import { sinAlcanceClientes } from '../common/database/alcance-clientes';
 import {
   BadRequestException,
   ConflictException,
@@ -148,9 +149,15 @@ export class ClientesService {
   private aplicarCredencial(
     actual: CredencialOrganismo | undefined,
     dto: CredencialOrganismoDto | undefined,
+    cuit?: string,
   ): CredencialOrganismo | undefined {
     if (dto === undefined) return actual;
-    const usuario = dto.usuario?.trim() || undefined;
+    // Sin usuario cargado y con contraseña: en una persona (CUIT 20/23/24/27) el usuario
+    // del organismo es su propio CUIT. Una sociedad entra con el CUIT de su administrador,
+    // así que ahí no se completa solo.
+    const cuitPersona = cuit && /^2\d{10}$/.test(cuit) ? cuit : undefined;
+    const tieneClave = Boolean(dto.password || actual?.passwordCifrada);
+    const usuario = dto.usuario?.trim() || (tieneClave ? cuitPersona : undefined);
     if (!dto.password) {
       if (!usuario && !actual?.passwordCifrada) return undefined;
       return {
@@ -275,7 +282,7 @@ export class ClientesService {
     if (excluirClienteId) {
       filter._id = { $ne: excluirClienteId };
     }
-    const existente = await this.clienteModel.findOne(filter).exec();
+    const existente = await sinAlcanceClientes(() => this.clienteModel.findOne(filter).exec());
     if (existente?.enPapelera) {
       throw new ConflictException(
         `El cliente "${existente.nombre}" con ese email está en la papelera. Podés restaurarlo, o eliminarlo definitivamente de la papelera para crear uno nuevo.`,
@@ -288,7 +295,7 @@ export class ClientesService {
 
   async create(dto: CreateClienteDto, estudioId: Types.ObjectId): Promise<Record<string, unknown>> {
     const cuit = normalizeCuit(dto.cuit);
-    const existing = await this.clienteModel.findOne({ cuit }).exec();
+    const existing = await sinAlcanceClientes(() => this.clienteModel.findOne({ cuit }).exec());
     if (existing?.enPapelera) {
       throw new ConflictException(
         `El cliente "${existing.nombre}" con ese CUIT está en la papelera. Podés restaurarlo, o eliminarlo definitivamente de la papelera para crear uno nuevo.`,
@@ -307,9 +314,9 @@ export class ClientesService {
       ...rest,
       cuit,
       estudioId,
-      credencialesArca: this.aplicarCredencial(undefined, credencialesArca),
-      credencialesArba: this.aplicarCredencial(undefined, credencialesArba),
-      credencialesAgip: this.aplicarCredencial(undefined, credencialesAgip),
+      credencialesArca: this.aplicarCredencial(undefined, credencialesArca, cuit),
+      credencialesArba: this.aplicarCredencial(undefined, credencialesArba, cuit),
+      credencialesAgip: this.aplicarCredencial(undefined, credencialesAgip, cuit),
     });
     const obj =
       typeof (cliente as ClienteDocument).toObject === 'function'
@@ -345,13 +352,25 @@ export class ClientesService {
     // `aplicarCredencial` decide si reemplaza la contraseña o solo el
     // usuario (ver el comentario ahí).
     if (credencialesArca !== undefined) {
-      cliente.credencialesArca = this.aplicarCredencial(cliente.credencialesArca, credencialesArca);
+      cliente.credencialesArca = this.aplicarCredencial(
+        cliente.credencialesArca,
+        credencialesArca,
+        cliente.cuit,
+      );
     }
     if (credencialesArba !== undefined) {
-      cliente.credencialesArba = this.aplicarCredencial(cliente.credencialesArba, credencialesArba);
+      cliente.credencialesArba = this.aplicarCredencial(
+        cliente.credencialesArba,
+        credencialesArba,
+        cliente.cuit,
+      );
     }
     if (credencialesAgip !== undefined) {
-      cliente.credencialesAgip = this.aplicarCredencial(cliente.credencialesAgip, credencialesAgip);
+      cliente.credencialesAgip = this.aplicarCredencial(
+        cliente.credencialesAgip,
+        credencialesAgip,
+        cliente.cuit,
+      );
     }
     await cliente.save();
     // `responsableIds` quedó con ObjectIds sin poblar tras el `save()` (se

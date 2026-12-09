@@ -348,3 +348,22 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   (`GET/POST/DELETE /tareas-automaticas/:id/adjuntos`): se guardan en `TareaAdjunto` con `tareaId`
   = id de la tarea programada y se copian a cada tarjeta (`origenAdjuntoId` marca la copia, para
   poder sacarla de las tarjetas abiertas si se quita en la tarea programada).
+- **Tareas programadas, cada cuánto (01-12-2026)**: `TareaAutomatica.cadaMeses` (2 = cada 60 días)
+  + `desdePeriodo` ("YYYY-MM"). Con 2 o más, `tocaEnElPeriodo` cuenta desde ese mes y no mira `meses`.
+- **Tareas programadas, horario (01-12-2026)**: el cron pasó de 1:05 (hora del servidor) a 00:01 hora
+  de Argentina, y el mes/día se calculan en hora de Argentina (`hoyEnArgentina`). Las tarjetas de
+  diciembre 2026 (120) se crearon a mano el 01-12 a pedido del usuario.
+- **Confirmado por el estudio (02-12-2026)**: las 17 de IVA diferido volvieron a mensual con
+  vencimiento el día 10 (sin `cadaMeses`); CUIT de Agrocentral corregido a 30703451310; alta de
+  Fleitas Antonella con su factura mensual. Todo a mano contra la base real.
+- **Colaborador ve solo sus clientes (02-12-2026, pedido explícito)**: un usuario interno sin rol
+  `admin` ve únicamente los clientes que tiene a cargo (`responsableIds` o `responsableTitularId`) y
+  los registros de esos clientes, en TODOS los módulos. No se filtra módulo por módulo:
+  `alcanceClientesPlugin` (`common/database/alcance-clientes.ts`, plugin global de Mongoose) agrega
+  el filtro a toda consulta de `Cliente` y de cualquier modelo con `clienteId`, usando el contexto
+  que abre `RegistroPruebaInterceptor` en cada request. Lo que no tiene cliente (tareas del estudio,
+  comunicados generales) lo ve todo el equipo. Sin filtro: `User` y `Reunion` (regla propia), crons
+  y colas. `sinAlcanceClientes()` para controles que miran todo el estudio (CUIT/email repetido).
+  Un cliente que da de alta un colaborador queda a su cargo. Gastos e importes manuales del Inicio:
+  solo `admin`. `Cliente.responsableIds`/`responsableTitularId` pasaron a `SchemaTypes.ObjectId`
+  (se guardaban ids como texto; 44 clientes corregidos a mano).

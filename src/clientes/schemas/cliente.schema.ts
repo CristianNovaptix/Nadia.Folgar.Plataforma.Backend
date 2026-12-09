@@ -83,7 +83,7 @@ export class Cliente {
    * admin": hay una cuenta de admin de desarrollo/pruebas que no debe
    * aparecer ahí, ver el comentario en `user.schema.ts`.
    */
-  @Prop({ type: [Types.ObjectId], ref: 'User', default: [] })
+  @Prop({ type: [SchemaTypes.ObjectId], ref: 'User', default: [] })
   responsableIds: Types.ObjectId[];
 
   /**
@@ -98,7 +98,7 @@ export class Cliente {
    * sin persistir nada hasta que se guarde explícitamente esa elección
    * (aunque sea la default, sin tocar nada).
    */
-  @Prop({ type: Types.ObjectId, ref: 'User' })
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
   responsableTitularId?: Types.ObjectId;
 
   @Prop({ default: true })

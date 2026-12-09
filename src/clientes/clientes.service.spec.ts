@@ -587,6 +587,32 @@ describe('ClientesService', () => {
       expect(result.credencialesArca.passwordCifrada).toBeUndefined();
     });
 
+    it('sin usuario cargado, una persona queda con su CUIT como usuario; una sociedad no', async () => {
+      clienteModelMock.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+      clienteModelMock.create.mockResolvedValue({ toObject: () => ({ nombre: 'Cliente Test' }) });
+      const base = { nombre: 'Cliente Test', regimenFiscal: RegimenFiscal.MONOTRIBUTO };
+
+      await service.create(
+        { ...base, cuit: '20-12345678-9', credencialesArca: { password: 'secreta123' } },
+        estudioId,
+      );
+      expect(clienteModelMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          credencialesArca: expect.objectContaining({ usuario: '20123456789' }) as unknown,
+        }),
+      );
+
+      await service.create(
+        { ...base, cuit: '30-12345678-9', credencialesArca: { password: 'secreta123' } },
+        estudioId,
+      );
+      expect(clienteModelMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          credencialesArca: expect.objectContaining({ usuario: undefined }) as unknown,
+        }),
+      );
+    });
+
     interface MockClienteConCredencial {
       _id: Types.ObjectId;
       cuit: string;
