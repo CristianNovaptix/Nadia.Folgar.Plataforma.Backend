@@ -51,6 +51,13 @@ export class UsersController {
     return this.usersService.deactivate(id);
   }
 
+  /** "Eliminar" de Personal: solo sin clientes a cargo — ver `UsersService.eliminar`. */
+  @Delete(':id/definitivo')
+  @Permissions(PERMISSIONS.USERS_WRITE)
+  eliminar(@Param('id') id: string, @CurrentUser() currentUser: AuthenticatedUser) {
+    return this.usersService.eliminar(id, currentUser.userId);
+  }
+
   /** "Crear usuario institucional" de la pantalla Personal — ver el comentario en `UsersService.generarCredencialesInstitucionales`. */
   @Post(':id/credenciales-institucionales')
   @Permissions(PERMISSIONS.USERS_WRITE)

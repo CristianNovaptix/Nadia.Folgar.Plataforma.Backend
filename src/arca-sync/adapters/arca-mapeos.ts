@@ -1,5 +1,6 @@
 import type {
   ArcaComprobante,
+  ArcaComprobanteDetalle,
   ArcaPresentacion,
   ArcaVencimiento,
   ArcaCuentaCorriente,
@@ -267,7 +268,38 @@ export function mapearComprobante(
     razonSocialContraparte: fila[12] ?? undefined,
     importeTotal: Number(fila[fila.length - 2] ?? 0),
     iva: Number(fila[fila.length - 4] ?? 0),
+    codigo: Number(codigo) || undefined,
+    detalle: detalleComprobante(fila),
   };
+}
+
+/** Posición de cada importe contando desde el final de la fila (igual en emitidos y recibidos). */
+const IMPORTES_DESDE_EL_FINAL: [keyof ArcaComprobanteDetalle, number][] = [
+  ['neto0', 34],
+  ['iva25', 32],
+  ['neto25', 30],
+  ['iva5', 28],
+  ['neto5', 26],
+  ['iva105', 24],
+  ['neto105', 22],
+  ['iva21', 20],
+  ['neto21', 18],
+  ['iva27', 16],
+  ['neto27', 14],
+  ['noGravado', 10],
+  ['exento', 8],
+  ['otrosTributos', 6],
+];
+
+function detalleComprobante(fila: (string | null)[]): ArcaComprobanteDetalle | undefined {
+  const detalle: ArcaComprobanteDetalle = {};
+  for (const [campo, desdeElFinal] of IMPORTES_DESDE_EL_FINAL) {
+    const valor = Math.abs(Number(fila[fila.length - desdeElFinal] ?? 0));
+    if (valor) (detalle[campo] as number) = valor;
+  }
+  if (fila[5] && fila[5] !== fila[4]) detalle.numeroHasta = fila[5];
+  if (fila[10] && Number(fila[10]) !== 80) detalle.tipoDocContraparte = Number(fila[10]);
+  return Object.keys(detalle).length ? detalle : undefined;
 }
 
 function capitalizar(textoArca: string): string {

@@ -367,3 +367,19 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   Un cliente que da de alta un colaborador queda a su cargo. Gastos e importes manuales del Inicio:
   solo `admin`. `Cliente.responsableIds`/`responsableTitularId` pasaron a `SchemaTypes.ObjectId`
   (se guardaban ids como texto; 44 clientes corregidos a mano).
+
+## IVA para Catedral (04-12-2026)
+
+- Pestaña "IVA Catedral" de ARCA del Frontend (ver su CLAUDE.md): el archivo lo arma el Frontend;
+  acá solo se guardan los datos. Todo vive en `src/arca-sync/`.
+- `ArcaComprobante` suma `codigo` (tipo de comprobante de ARCA) y `detalle` (neto e IVA por
+  alícuota, no gravado, exento y otros tributos; solo lo distinto de 0), leídos de la misma fila de
+  "Mis Comprobantes" contando desde el final (`detalleComprobante` en `arca-mapeos.ts`). El orden
+  no gravado / exento / otros tributos se dedujo, falta confirmarlo con una sincronización real.
+- `/iva-catedral` (`iva-catedral.controller.ts`, permisos `notificaciones.read`/`write`):
+  `PUT :clienteId/forma` (columnas en 0, condición de compra, clasificación, imputación; una por
+  cliente), `GET`/`PUT`/`DELETE :clienteId/:periodo` (comprobantes del mes corregidos o subidos
+  desde el Libro IVA, por CUIT del contribuyente; se guardan con todos sus importes).
+- También usa los permisos del tablero de la colaboradora ("Tareas programadas"):
+  `/tareas-automaticas` pasó de `configuracion.*` a `iva-tareas.*` (03-12-2026) y la colaboradora
+  ve y edita solo las de sus clientes, nunca las del estudio (sin cliente).

@@ -7,6 +7,14 @@ import { ARCA_PORTAL_PORT } from './ports/arca-portal.port';
 import { ArcaPlaywrightAdapter } from './adapters/arca-playwright.adapter';
 import { ArcaSyncService } from './arca-sync.service';
 import { ArcaSyncController } from './arca-sync.controller';
+import {
+  IvaCatedralForma,
+  IvaCatedralFormaSchema,
+  IvaCatedralMes,
+  IvaCatedralMesSchema,
+} from './schemas/iva-catedral.schema';
+import { IvaCatedralService } from './iva-catedral.service';
+import { IvaCatedralController } from './iva-catedral.controller';
 
 /**
  * Sincronización automática con ARCA usando la clave fiscal de cada cliente
@@ -19,11 +27,14 @@ import { ArcaSyncController } from './arca-sync.controller';
     MongooseModule.forFeature([
       { name: Cliente.name, schema: ClienteSchema },
       { name: ArcaSincronizacion.name, schema: ArcaSincronizacionSchema },
+      { name: IvaCatedralForma.name, schema: IvaCatedralFormaSchema },
+      { name: IvaCatedralMes.name, schema: IvaCatedralMesSchema },
     ]),
   ],
-  controllers: [ArcaSyncController],
+  controllers: [ArcaSyncController, IvaCatedralController],
   providers: [
     ArcaSyncService,
+    IvaCatedralService,
     SecretCipherService,
     { provide: ARCA_PORTAL_PORT, useClass: ArcaPlaywrightAdapter },
   ],

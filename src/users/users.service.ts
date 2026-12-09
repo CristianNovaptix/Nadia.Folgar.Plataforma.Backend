@@ -29,7 +29,7 @@ export class UsersService {
   ) {}
 
   findAll(): Promise<UserDocument[]> {
-    return this.userModel.find().populate('roleIds').exec();
+    return this.userModel.find({ eliminado: { $ne: true } }).populate('roleIds').exec();
   }
 
   async findOne(id: string): Promise<UserDocument> {
@@ -128,6 +128,36 @@ export class UsersService {
     const user = await this.findOne(id);
     user.activo = false;
     await user.save();
+  }
+
+  /**
+   * "Eliminar" de Personal (pedido explícito): solo si ya no tiene clientes activos a
+   * cargo — antes hay que pasárselos a otra persona. No borra el registro (el historial
+   * lo sigue nombrando): lo oculta, le corta el acceso y libera su email.
+   */
+  async eliminar(id: string, quienEliminaId: string): Promise<void> {
+    const user = await this.findOne(id);
+    if (user._id.toString() === quienEliminaId) {
+      throw new BadRequestException('No podés eliminar tu propia cuenta.');
+    }
+    const clientes = this.userModel.db.collection('clientes');
+    const aCargo = await clientes.countDocuments({ responsableIds: user._id, activo: { $ne: false } });
+    if (aCargo > 0) {
+      throw new BadRequestException(
+        aCargo === 1
+          ? 'Todavía tiene un cliente a cargo: pasáselo a otra persona antes de eliminar.'
+          : `Todavía tiene ${aCargo} clientes a cargo: pasáselos a otra persona antes de eliminar.`,
+      );
+    }
+    // Lo que quede apuntando a esta persona en clientes dados de baja o como responsable elegido.
+    await clientes.updateMany({ responsableIds: user._id }, { $pull: { responsableIds: user._id } } as never);
+    await clientes.updateMany({ responsableTitularId: user._id }, { $unset: { responsableTitularId: '' } });
+    await this.userModel
+      .updateOne(
+        { _id: user._id },
+        { $set: { eliminado: true, activo: false }, $unset: { email: '', emailInstitucional: '' } },
+      )
+      .exec();
   }
 
   /**
