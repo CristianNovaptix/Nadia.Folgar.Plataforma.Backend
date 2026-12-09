@@ -1,3 +1,9 @@
+import { ConfiguracionModule } from '../configuracion/configuracion.module';
+import { PercepcionesArbaLectorService } from './percepciones-arba-lector.service';
+import {
+  PercepcionesArbaPagina,
+  PercepcionesArbaPaginaSchema,
+} from './schemas/percepciones-arba-pagina.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Cliente, ClienteSchema } from '../clientes/schemas/cliente.schema';
@@ -33,13 +39,16 @@ import { PercepcionesArbaController } from './percepciones-arba.controller';
       { name: IvaCatedralForma.name, schema: IvaCatedralFormaSchema },
       { name: IvaCatedralMes.name, schema: IvaCatedralMesSchema },
       { name: PercepcionesArbaMes.name, schema: PercepcionesArbaMesSchema },
+      { name: PercepcionesArbaPagina.name, schema: PercepcionesArbaPaginaSchema },
     ]),
+    ConfiguracionModule,
   ],
   controllers: [ArcaSyncController, IvaCatedralController, PercepcionesArbaController],
   providers: [
     ArcaSyncService,
     IvaCatedralService,
     PercepcionesArbaService,
+    PercepcionesArbaLectorService,
     SecretCipherService,
     { provide: ARCA_PORTAL_PORT, useClass: ArcaPlaywrightAdapter },
   ],

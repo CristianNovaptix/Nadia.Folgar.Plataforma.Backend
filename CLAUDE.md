@@ -395,3 +395,12 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   padrón por CUIT del comprador, `ventas` subidas del CSV de ARCA, `ediciones` por comprobante) y
   `alicuotasAnteriores` (la última alícuota usada para cada comprador, para sugerirla).
   `PUT` guarda solo lo que se manda; `ventas: null` vuelve a lo sincronizado.
+- **Facturas en PDF o fotos (09-12-2026)**: `PercepcionesArbaPagina` (una por página subida:
+  archivo, número de página, imagen JPEG en base64 con `select: false`, `facturas` leídas, `error`).
+  `POST :clienteId/:periodo/paginas` guarda la página y la lee con `PercepcionesArbaLectorService`
+  (visión, motor del estudio vía `AiProviderResolverService`, Anthropic u OpenAI; `normalizar`
+  arma el código de ARCA y separa la percepción de Buenos Aires de las de otras jurisdicciones).
+  Si la IA falla, la página queda con `error` y se reintenta con `POST :clienteId/paginas/:id/leer`.
+  `PUT :clienteId/paginas/:id/facturas` (correcciones), `GET :clienteId/paginas/:id/imagen`,
+  `DELETE :clienteId/:periodo/archivos?cuit&archivo`. El `GET` del mes suma `paginas` (sin imagen).
+

@@ -2,11 +2,21 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Cliente, ClienteDocument } from '../clientes/schemas/cliente.schema';
-import { GuardarMesPercepcionesArbaDto } from './dto/percepciones-arba.dto';
+import {
+  GuardarFacturasPaginaDto,
+  GuardarMesPercepcionesArbaDto,
+  LeerPaginaPercepcionesArbaDto,
+} from './dto/percepciones-arba.dto';
 import {
   PercepcionesArbaMes,
   PercepcionesArbaMesDocument,
 } from './schemas/percepciones-arba.schema';
+import {
+  FacturaLeida,
+  PercepcionesArbaPagina,
+  PercepcionesArbaPaginaDocument,
+} from './schemas/percepciones-arba-pagina.schema';
+import { PercepcionesArbaLectorService } from './percepciones-arba-lector.service';
 
 const PERIODO = /^\d{4}-(0[1-9]|1[0-2])$/;
 const CUIT = /^\d{11}$/;
@@ -22,6 +32,9 @@ export class PercepcionesArbaService {
     @InjectModel(Cliente.name) private readonly clienteModel: Model<ClienteDocument>,
     @InjectModel(PercepcionesArbaMes.name)
     private readonly mesModel: Model<PercepcionesArbaMesDocument>,
+    @InjectModel(PercepcionesArbaPagina.name)
+    private readonly paginaModel: Model<PercepcionesArbaPaginaDocument>,
+    private readonly lector: PercepcionesArbaLectorService,
   ) {}
 
   /**
@@ -31,7 +44,7 @@ export class PercepcionesArbaService {
   async findMes(clienteId: string, periodo: string, cuit: string, estudioId: Types.ObjectId) {
     const cliente = await this.findCliente(clienteId, estudioId);
     this.validar(periodo, cuit);
-    const [mes, anteriores] = await Promise.all([
+    const [mes, anteriores, paginas] = await Promise.all([
       this.mesModel.findOne({ estudioId, clienteId: cliente._id, cuit, periodo }).exec(),
       this.mesModel
         .find(
@@ -41,10 +54,116 @@ export class PercepcionesArbaService {
         .sort({ periodo: 1 })
         .lean()
         .exec(),
+      this.paginaModel
+        .find({ estudioId, clienteId: cliente._id, cuit, periodo })
+        .sort({ createdAt: 1, pagina: 1 })
+        .exec(),
     ]);
     const alicuotasAnteriores: Record<string, number> = {};
     for (const m of anteriores) Object.assign(alicuotasAnteriores, m.alicuotas ?? {});
-    return { mes, alicuotasAnteriores };
+    return { mes, alicuotasAnteriores, paginas };
+  }
+
+  /**
+   * Guarda una página de las facturas del mes y la lee con IA. Si la IA falla,
+   * la página queda guardada con el error para volver a intentarlo.
+   */
+  async leerPagina(
+    clienteId: string,
+    periodo: string,
+    dto: LeerPaginaPercepcionesArbaDto,
+    estudioId: Types.ObjectId,
+  ) {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    this.validar(periodo, dto.cuit);
+    const filtro = {
+      estudioId,
+      clienteId: cliente._id,
+      cuit: dto.cuit,
+      periodo,
+      archivo: dto.archivo,
+      pagina: dto.pagina,
+    };
+    const pagina = await this.paginaModel
+      .findOneAndUpdate(
+        filtro,
+        { $set: { imagen: dto.imagen, facturas: [] }, $unset: { error: '' } },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      )
+      .exec();
+    return this.leer(pagina, dto.imagen, estudioId);
+  }
+
+  async volverALeer(clienteId: string, paginaId: string, estudioId: Types.ObjectId) {
+    const pagina = await this.findPagina(clienteId, paginaId, estudioId, true);
+    return this.leer(pagina, pagina.imagen, estudioId);
+  }
+
+  /** Correcciones de la colaboradora a lo que leyó la IA en una página. */
+  async guardarFacturas(
+    clienteId: string,
+    paginaId: string,
+    dto: GuardarFacturasPaginaDto,
+    estudioId: Types.ObjectId,
+  ) {
+    const pagina = await this.findPagina(clienteId, paginaId, estudioId);
+    pagina.facturas = dto.facturas as unknown as FacturaLeida[];
+    pagina.markModified('facturas');
+    await pagina.save();
+    return pagina;
+  }
+
+  async imagenPagina(clienteId: string, paginaId: string, estudioId: Types.ObjectId) {
+    const pagina = await this.findPagina(clienteId, paginaId, estudioId, true);
+    return { imagen: pagina.imagen };
+  }
+
+  /** Borra todas las páginas de un archivo subido. */
+  async borrarArchivo(
+    clienteId: string,
+    periodo: string,
+    cuit: string,
+    archivo: string,
+    estudioId: Types.ObjectId,
+  ) {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    this.validar(periodo, cuit);
+    const { deletedCount } = await this.paginaModel
+      .deleteMany({ estudioId, clienteId: cliente._id, cuit, periodo, archivo })
+      .exec();
+    return { borradas: deletedCount };
+  }
+
+  private async leer(
+    pagina: PercepcionesArbaPaginaDocument,
+    imagen: string,
+    estudioId: Types.ObjectId,
+  ) {
+    try {
+      pagina.facturas = await this.lector.leer(imagen, estudioId);
+      pagina.error = undefined;
+    } catch (error) {
+      pagina.facturas = [];
+      pagina.error = error instanceof Error ? error.message : 'No se pudo leer la página.';
+    }
+    await pagina.save();
+    const resto: Partial<PercepcionesArbaPagina> = pagina.toObject();
+    delete resto.imagen;
+    return resto;
+  }
+
+  private async findPagina(
+    clienteId: string,
+    paginaId: string,
+    estudioId: Types.ObjectId,
+    conImagen = false,
+  ): Promise<PercepcionesArbaPaginaDocument> {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    if (!Types.ObjectId.isValid(paginaId)) throw new NotFoundException('Página no encontrada');
+    const consulta = this.paginaModel.findOne({ _id: paginaId, estudioId, clienteId: cliente._id });
+    const pagina = await (conImagen ? consulta.select('+imagen') : consulta).exec();
+    if (!pagina) throw new NotFoundException('Página no encontrada');
+    return pagina;
   }
 
   async guardarMes(

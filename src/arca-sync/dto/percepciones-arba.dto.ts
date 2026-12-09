@@ -1,4 +1,13 @@
-import { IsArray, IsObject, IsOptional, Matches } from 'class-validator';
+import {
+  IsArray,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class GuardarMesPercepcionesArbaDto {
   @Matches(/^\d{11}$/)
@@ -18,4 +27,31 @@ export class GuardarMesPercepcionesArbaDto {
   @IsOptional()
   @IsObject()
   ediciones?: Record<string, Record<string, unknown>>;
+}
+
+export class LeerPaginaPercepcionesArbaDto {
+  @Matches(/^\d{11}$/)
+  cuit: string;
+
+  @IsString()
+  @MaxLength(200)
+  archivo: string;
+
+  @IsInt()
+  @Min(1)
+  pagina: number;
+
+  /** JPEG en base64, ya achicado por el Frontend. */
+  @IsString()
+  @MaxLength(6_000_000)
+  imagen: string;
+}
+
+export class GuardarFacturasPaginaDto {
+  @Matches(/^\d{11}$/)
+  cuit: string;
+
+  @IsArray()
+  @IsObject({ each: true })
+  facturas: Record<string, unknown>[];
 }
