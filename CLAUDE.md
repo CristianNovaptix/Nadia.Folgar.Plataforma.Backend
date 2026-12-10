@@ -305,9 +305,11 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   lo trae de S3.
 - Sin `AWS_S3_BUCKET` todo sigue en Mongo como antes (local, tests). Los registros viejos con el
   base64 en Mongo se siguen leyendo; si se vuelven a guardar, pasan a S3.
-- QA: Heroku `folgar-qa` con bucket privado `folgar-qa-files` y usuario IAM `folgar-qa-backend`
-  (solo ese bucket). Producción todavía no tiene bucket. Quedan en Mongo: foto de perfil y páginas de
-  percepciones ARBA. Tests: `archivo-en-s3.plugin.spec.ts`.
+- QA: Heroku `folgar-qa`, bucket privado `folgar-qa-files`, usuario IAM `folgar-qa-backend`.
+  Producción: `folgar-prd`, bucket privado `folgar-prd-files` (con versionado), usuario IAM
+  `folgar-backend`; llegó a `main` solo este cambio (cherry-pick, 10-12-2026). Cada usuario IAM
+  accede solo a su bucket. Quedan en Mongo: foto de perfil y páginas de percepciones ARBA.
+  Tests: `archivo-en-s3.plugin.spec.ts`.
 
 ## Finanzas: pedidos de la dueña del estudio (19-11-2026)
 
