@@ -141,7 +141,12 @@ export class UsersService {
       throw new BadRequestException('No podés eliminar tu propia cuenta.');
     }
     const clientes = this.userModel.db.collection('clientes');
-    const aCargo = await clientes.countDocuments({ responsableIds: user._id, activo: { $ne: false } });
+    // Los de la papelera no cuentan: la pantalla no los muestra y no se pueden reasignar.
+    const aCargo = await clientes.countDocuments({
+      responsableIds: user._id,
+      activo: { $ne: false },
+      enPapelera: { $ne: true },
+    });
     if (aCargo > 0) {
       throw new BadRequestException(
         aCargo === 1

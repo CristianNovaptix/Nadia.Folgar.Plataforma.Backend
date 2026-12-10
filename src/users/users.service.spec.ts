@@ -617,4 +617,36 @@ describe('UsersService', () => {
       });
     });
   });
+
+  describe('eliminar (Personal)', () => {
+    const id = new Types.ObjectId();
+    const clientes = { countDocuments: jest.fn(), updateMany: jest.fn() };
+
+    beforeEach(() => {
+      clientes.countDocuments.mockReset();
+      clientes.updateMany.mockReset().mockResolvedValue({});
+      userModelMock.db = { collection: jest.fn().mockReturnValue(clientes) };
+      userModelMock.updateOne = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) });
+      userModelMock.findById.mockReturnValue({
+        populate: () => ({ exec: jest.fn().mockResolvedValue({ _id: id }) }),
+      });
+    });
+
+    it('los clientes de la papelera no cuentan como "a cargo" (la pantalla no los muestra)', async () => {
+      clientes.countDocuments.mockResolvedValue(0);
+      await service.eliminar(id.toString(), new Types.ObjectId().toString());
+      expect(clientes.countDocuments).toHaveBeenCalledWith(
+        expect.objectContaining({ responsableIds: id, enPapelera: { $ne: true } }),
+      );
+      expect(userModelMock.updateOne).toHaveBeenCalled();
+    });
+
+    it('con un cliente activo a cargo no elimina', async () => {
+      clientes.countDocuments.mockResolvedValue(1);
+      await expect(
+        service.eliminar(id.toString(), new Types.ObjectId().toString()),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(userModelMock.updateOne).not.toHaveBeenCalled();
+    });
+  });
 });
