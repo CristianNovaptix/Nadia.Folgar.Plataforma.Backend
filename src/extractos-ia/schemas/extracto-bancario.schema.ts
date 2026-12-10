@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
+import { archivoEnS3Plugin } from '../../common/archivos/archivo-en-s3.plugin';
 import { baseSchemaOptions } from '../../common/database/base-schema.options';
 import { LadoAsiento } from '../../reglas-clasificacion/schemas/regla-clasificacion.schema';
 
@@ -162,3 +163,10 @@ export class ExtractoBancario {
 export const ExtractoBancarioSchema = SchemaFactory.createForClass(ExtractoBancario);
 ExtractoBancarioSchema.index({ estudioId: 1, clienteId: 1 });
 ExtractoBancarioSchema.index({ estudioId: 1, cuentaBancariaId: 1, periodo: 1 });
+// Con `AWS_S3_BUCKET` el PDF va a S3 (`archivoKey`); se trae solo en `obtenerArchivo`.
+ExtractoBancarioSchema.plugin(archivoEnS3Plugin, {
+  campo: 'archivoBase64',
+  carpeta: 'extractos',
+  hidratar: false,
+  contentType: 'application/pdf',
+});

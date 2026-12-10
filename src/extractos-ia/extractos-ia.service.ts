@@ -1,4 +1,5 @@
 import { ClienteHistorialService, TIPO_EVENTO } from '../clientes/cliente-historial.service';
+import { almacenArchivos } from '../common/archivos/almacen-archivos';
 import { conDesempatePorId } from '../common/utils/orden-estable';
 import {
   BadRequestException,
@@ -248,13 +249,18 @@ export class ExtractosIaService {
     if (!extracto) {
       throw new NotFoundException('Extracto no encontrado');
     }
-    if (!extracto.archivoBase64) {
+    const key = (extracto as { archivoKey?: string }).archivoKey;
+    const almacen = almacenArchivos();
+    const contenidoBase64 =
+      extracto.archivoBase64 ??
+      (key && almacen ? (await almacen.leer(key)).toString('base64') : undefined);
+    if (!contenidoBase64) {
       throw new NotFoundException('Este extracto no tiene un PDF guardado para ver');
     }
     return {
       nombreArchivo: extracto.nombreArchivo,
       contentType: 'application/pdf',
-      contenidoBase64: extracto.archivoBase64,
+      contenidoBase64,
     };
   }
 
