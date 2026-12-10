@@ -465,3 +465,9 @@ function texto(valor: unknown): string {
   // eslint-disable-next-line @typescript-eslint/no-base-to-string
   return String(valor).trim();
 }
+
+/** CUIT de "Representando a: NOMBRE [30-70895255-5]" del encabezado de Mis Comprobantes. */
+export function cuitRepresentado(texto: string): string | null {
+  const m = /representando a:?[^[]*\[(\d{2})-?(\d{8})-?(\d)\]/i.exec(texto);
+  return m ? `${m[1]}${m[2]}${m[3]}` : null;
+}

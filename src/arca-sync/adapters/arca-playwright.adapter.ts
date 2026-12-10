@@ -24,6 +24,7 @@ import {
   type PortalVencimiento,
   type SetiPresentacion,
   type SetiVep,
+  cuitRepresentado,
 } from './arca-mapeos';
 
 const LOGIN_URL = 'https://auth.afip.gob.ar/contribuyente_/login.xhtml';
@@ -304,8 +305,15 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     datosDe: (cuit: string) => ArcaDatos,
   ): Promise<void> {
     const p = await this.abrirServicio(context, portal, 'MIS COMPROBANTES', /fes\.afip\.gob\.ar\/mcmp/);
+    // Con representados, Mis Comprobantes trabaja sobre UNA persona por vez: la que se
+    // elige con setearContribuyente.do (0 = el propio CUIT), y la consulta solo acepta
+    // ese CUIT. Se recorren los índices para saber cuál es cada uno.
+    const representados = await this.representadosMcmp(p);
     await p.goto(`${MCMP}/comprobantesEmitidos.do`, { waitUntil: 'domcontentloaded' });
-    const disponibles = await p.$$eval('#cuitConsultada option', (os) => os.map((o) => (o as HTMLOptionElement).value));
+    const disponibles = [
+      ...representados.keys(),
+      ...(await p.$$eval('#cuitConsultada option', (os) => os.map((o) => (o as HTMLOptionElement).value))),
+    ];
 
     // Desde el 1 de enero del año pasado hasta ayer (ARCA informa hasta ayer), para que
     // los atajos "Este año"/"Año pasado" del selector de período tengan datos. Una
@@ -330,6 +338,10 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
         continue;
       }
       try {
+        const id = representados.get(cuit);
+        if (id !== undefined) {
+          await p.goto(`${MCMP}/setearContribuyente.do?idContribuyente=${id}`, { waitUntil: 'domcontentloaded' });
+        }
         const resultado = [];
         for (const [t, tipo] of [['E', 'venta'], ['R', 'compra']] as const) {
           for (const rango of rangos) {
@@ -343,6 +355,21 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
       }
     }
     await p.close();
+  }
+
+  /**
+   * CUIT → índice de `setearContribuyente.do` ("Representando a: … [30-70895255-5]").
+   * Un índice que no existe deja la persona anterior: ahí se corta.
+   */
+  private async representadosMcmp(p: Page): Promise<Map<string, number>> {
+    const mapa = new Map<string, number>();
+    for (let id = 0; id < 100; id += 1) {
+      await p.goto(`${MCMP}/setearContribuyente.do?idContribuyente=${id}`, { waitUntil: 'domcontentloaded' });
+      const cuit = cuitRepresentado(await p.innerText('body'));
+      if (!cuit || mapa.has(cuit)) break;
+      mapa.set(cuit, id);
+    }
+    return mapa;
   }
 
   /** Mis Comprobantes procesa la consulta en diferido: se genera y después se pide el resultado. */
