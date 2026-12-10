@@ -242,7 +242,7 @@ describe('FinanzasService (base en memoria)', () => {
     const tercero = await service.guardar(clienteA.toString(), { abono: 53500 }, contadora);
     expect(tercero.historialAbonos).toHaveLength(2);
 
-    const tipos = historial.registrar.mock.calls.map((c) => c[2].tipo);
+    const tipos = historial.registrar.mock.calls.map((c) => (c[2] as { tipo: string }).tipo);
     expect(tipos).toEqual(['honorario_abono', 'honorario_config', 'honorario_abono']);
   });
 
@@ -574,7 +574,7 @@ describe('FinanzasService (base en memoria)', () => {
       service.anularPago(deudaId, pagoId, { motivo: 'Otra vez' }, contadora),
     ).rejects.toThrow('ya estaba anulado');
 
-    const tipos = historial.registrar.mock.calls.map((c) => c[2].tipo);
+    const tipos = historial.registrar.mock.calls.map((c) => (c[2] as { tipo: string }).tipo);
     expect(tipos).toEqual([
       'honorario_abono',
       'honorario_deuda',

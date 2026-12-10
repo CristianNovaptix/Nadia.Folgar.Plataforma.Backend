@@ -47,8 +47,13 @@ describe('InicioService', () => {
       titulo: 'Cierre',
       deleteOne: jest.fn(() => orden.push('borrada')),
     };
-    reunionModelMock.findOne = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(reunion) });
-    historialMock.registrarCambioDeOrigen.mockImplementation(async () => orden.push('historial'));
+    reunionModelMock.findOne = jest
+      .fn()
+      .mockReturnValue({ exec: jest.fn().mockResolvedValue(reunion) });
+    historialMock.registrarCambioDeOrigen.mockImplementation(() => {
+      orden.push('historial');
+      return Promise.resolve();
+    });
 
     await service.deleteReunion('r1', estudioId, 'u1');
 
@@ -64,7 +69,11 @@ describe('InicioService', () => {
 
   it('findReuniones solo trae las propias, las que lo tienen como miembro y las viejas sin creador', async () => {
     const userId = new Types.ObjectId();
-    const query: any = { sort: jest.fn(), populate: jest.fn(), exec: jest.fn().mockResolvedValue([]) };
+    const query: any = {
+      sort: jest.fn(),
+      populate: jest.fn(),
+      exec: jest.fn().mockResolvedValue([]),
+    };
     query.sort.mockReturnValue(query);
     query.populate.mockReturnValue(query);
     reunionModelMock.find.mockReturnValue(query);
@@ -103,9 +112,9 @@ describe('InicioService', () => {
   });
 
   it('rechaza un importe manual con período inválido', async () => {
-    await expect(service.upsertImporteManual('2026-13', { facturado: 1 }, estudioId)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.upsertImporteManual('2026-13', { facturado: 1 }, estudioId),
+    ).rejects.toThrow(BadRequestException);
     expect(importeModelMock.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });

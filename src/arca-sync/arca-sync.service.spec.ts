@@ -23,7 +23,11 @@ describe('ArcaSyncService', () => {
   };
 
   const clienteModel: any = { findOne: jest.fn(), find: jest.fn() };
-  const sincronizacionModel: any = { updateOne: jest.fn(), findOneAndUpdate: jest.fn(), findOne: jest.fn() };
+  const sincronizacionModel: any = {
+    updateOne: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    findOne: jest.fn(),
+  };
   const arcaPortal: any = { sincronizar: jest.fn() };
   const secretCipher: any = { decrypt: jest.fn().mockReturnValue('clave-real') };
 
@@ -42,21 +46,36 @@ describe('ArcaSyncService', () => {
     clienteModel.findOne.mockReturnValue(exec(cliente));
     sincronizacionModel.updateOne.mockReturnValue(exec(undefined));
     sincronizacionModel.findOneAndUpdate.mockImplementation((_f: unknown, update: any) =>
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
       exec({ ...update.$set }),
     );
   });
 
   it('entra con el CUIT solo en dígitos y la clave descifrada, y guarda los datos de cada representado', async () => {
-    const datos = { vencimientos: [], deudas: [], cuentaCorriente: null, comprobantes: null, veps: null, presentaciones: null, notas: {} };
+    const datos = {
+      vencimientos: [],
+      deudas: [],
+      cuentaCorriente: null,
+      comprobantes: null,
+      veps: null,
+      presentaciones: null,
+      notas: {},
+    };
     const contribuyentes = [
       { cuit: '20111111112', nombre: 'CLIENTE ARCA' },
       { cuit: '30222222223', nombre: 'SOCIEDAD REPRESENTADA' },
     ];
-    arcaPortal.sincronizar.mockResolvedValue({ contribuyentes, datosPorCuit: { '20111111112': datos, '30222222223': datos } });
+    arcaPortal.sincronizar.mockResolvedValue({
+      contribuyentes,
+      datosPorCuit: { '20111111112': datos, '30222222223': datos },
+    });
 
     const resumen = await service.sincronizarCliente(cliente._id.toString(), estudioId);
 
-    expect(arcaPortal.sincronizar).toHaveBeenCalledWith({ cuit: '20111111112', password: 'clave-real' });
+    expect(arcaPortal.sincronizar).toHaveBeenCalledWith({
+      cuit: '20111111112',
+      password: 'clave-real',
+    });
     expect(resumen.estado).toBe(ArcaSincronizacionEstado.OK);
     expect(resumen.contribuyentes).toEqual(contribuyentes);
     expect(resumen.datosPorCuit['30222222223']).toEqual(datos);
