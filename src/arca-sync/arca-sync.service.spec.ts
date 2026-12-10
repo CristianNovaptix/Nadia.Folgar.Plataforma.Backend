@@ -110,7 +110,7 @@ describe('ArcaSyncService', () => {
       credencialesArca: usuario ? { usuario, passwordCifrada: 'cifrada' } : undefined,
     });
     const listar = (clientes: unknown[]) => ({
-      select: () => ({ sort: () => ({ lean: () => exec(clientes) }) }),
+      select: () => ({ sort: () => ({ lean: (): unknown => exec(clientes) }) }),
     });
 
     it('avisa qué corregir en cada cliente al que no se le pudieron bajar los comprobantes', async () => {
