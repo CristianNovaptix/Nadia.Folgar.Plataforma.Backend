@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
+import { archivoEnS3Plugin } from '../../common/archivos/archivo-en-s3.plugin';
 import { baseSchemaOptions } from '../../common/database/base-schema.options';
 
 export type DocumentoDocument = HydratedDocument<Documento>;
@@ -27,8 +28,11 @@ export class Documento {
   @Prop({ required: true })
   contentType: string;
 
-  /** Contenido del archivo codificado en base64 — ver nota de alcance arriba. */
-  @Prop({ required: true })
+  /**
+   * Contenido del archivo en base64. Con `AWS_S3_BUCKET` se guarda en S3 (`archivoKey`) y acá
+   * no se persiste: lo maneja `archivoEnS3Plugin`. Los documentos viejos lo tienen en Mongo.
+   */
+  @Prop()
   contenidoBase64: string;
 
   @Prop({ required: true, min: 0 })
@@ -51,3 +55,4 @@ export class Documento {
 
 export const DocumentoSchema = SchemaFactory.createForClass(Documento);
 DocumentoSchema.index({ estudioId: 1, clienteId: 1 });
+DocumentoSchema.plugin(archivoEnS3Plugin, { campo: 'contenidoBase64', carpeta: 'documentos' });

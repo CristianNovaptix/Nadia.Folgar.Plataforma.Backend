@@ -48,6 +48,16 @@ const envSchema = z.object({
   OPENAI_MODEL: z.string().default('gpt-5.1'),
 
   /**
+   * Bucket de S3 para los archivos que suben las usuarias (documentos del portal, adjuntos de
+   * tareas, PDFs de extractos) — ver `common/archivos/`. Sin `AWS_S3_BUCKET` se siguen guardando
+   * como base64 en Mongo. Credenciales: usuario IAM propio del ambiente, solo con acceso a su bucket.
+   */
+  AWS_S3_BUCKET: z.string().optional(),
+  AWS_REGION: z.string().default('us-east-1'),
+  AWS_ACCESS_KEY_ID: z.string().optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().optional(),
+
+  /**
    * SMTP real para el envío de mail transaccional (`MailService`) — hoy solo
    * las "credenciales de acceso" que se generan al crear un integrante de
    * "Personal" o el usuario de portal de un "Cliente". Sin estas 3 variables

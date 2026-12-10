@@ -125,7 +125,7 @@ flowchart TB
 | Bonos del Ciclo | 062–064 | — (facilitación) | No iniciado |
 | QA General / Testing Integral | 065–068 | — (transversal) | No iniciado |
 | Capacitación y Adopción | 069–072 | — | No iniciado |
-| Despliegue e Infraestructura | 073–077 | docker-compose.yml, CI | No iniciado |
+| Despliegue e Infraestructura | 073–077 | docker-compose.yml, CI, common/archivos/ | **Archivos en S3 (10-12-2026)** — ver "Cambios recientes". Resto no iniciado |
 
 ## Cómo correr el proyecto
 - Requisitos: Node 20+ (probado con Node 22), Docker.
@@ -253,6 +253,23 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   historial del cliente (el módulo no depende de `inicio`). Credenciales OAuth: proyecto GCP
   `folgar-gestion` (org Novaptix), mismas variables `GOOGLE_OAUTH_*` que el login social.
   Cubierto en `google-calendar.service.spec.ts`.
+
+## Archivos en S3 (10-12-2026)
+
+- Pedido explícito: los archivos que suben las usuarias dejan de guardarse como base64 en Mongo.
+  `archivoEnS3Plugin` (`common/archivos/`) se aplica a `Documento` (portal-clientes), `TareaAdjunto`
+  (adjuntos de tarjetas y de tareas programadas) y `ExtractoBancario.archivoBase64` (PDF del extracto).
+- La API no cambia: los servicios siguen recibiendo y devolviendo `contenidoBase64`. Al crear, el
+  plugin sube el archivo a `<carpeta>/<_id>` y guarda solo `archivoKey`; al leer lo trae de S3 si la
+  consulta pide ese campo (con `{ contenidoBase64: 0 }` o una proyección que no lo elige, no va a S3);
+  al borrar (documento o `deleteMany`) borra también el objeto. Una copia (tareas programadas) sube su
+  propio objeto, así borrar una no rompe la otra. El extracto no se completa solo: `obtenerArchivo`
+  lo trae de S3.
+- Sin `AWS_S3_BUCKET` todo sigue en Mongo como antes (local, tests). Los registros viejos con el
+  base64 en Mongo se siguen leyendo; si se vuelven a guardar, pasan a S3.
+- QA: Heroku `folgar-qa` con bucket privado `folgar-qa-files` y usuario IAM `folgar-qa-backend`
+  (solo ese bucket). Producción todavía no tiene bucket. Quedan en Mongo: foto de perfil y páginas de
+  percepciones ARBA. Tests: `archivo-en-s3.plugin.spec.ts`.
 
 ## Finanzas: pedidos de la dueña del estudio (19-11-2026)
 
