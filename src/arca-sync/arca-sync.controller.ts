@@ -1,4 +1,5 @@
-import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { veTodosLosClientes } from '../common/database/alcance-clientes';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Types } from 'mongoose';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -24,6 +25,16 @@ export class ArcaSyncController {
   @Permissions(PERMISSIONS.NOTIFICACIONES_READ)
   findAll(@CurrentUser() user: AuthenticatedUser) {
     return this.arcaSyncService.findAll(new Types.ObjectId(user.estudioId));
+  }
+
+  /** Clientes cuyas ventas y compras no se pueden bajar de ARCA: solo la Contadora (rol `admin`). */
+  @Get('alertas')
+  @Permissions(PERMISSIONS.NOTIFICACIONES_READ)
+  alertas(@CurrentUser() user: AuthenticatedUser) {
+    if (!veTodosLosClientes(user)) {
+      throw new ForbiddenException('Solo la Contadora ve las alertas de sincronización con ARCA');
+    }
+    return this.arcaSyncService.alertas(new Types.ObjectId(user.estudioId));
   }
 
   @Get(':clienteId')
