@@ -77,5 +77,6 @@ export class GuardarFacturasPaginaDto {
 
   @IsArray()
   @IsObject({ each: true })
+  @Type(() => Object)
   facturas: Record<string, unknown>[];
 }

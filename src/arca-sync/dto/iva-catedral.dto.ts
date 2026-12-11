@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import { IsArray, IsIn, IsInt, IsObject, IsOptional, Matches, Max, Min } from 'class-validator';
 import { COLUMNAS_EN_CERO } from '../schemas/iva-catedral.schema';
 
@@ -31,14 +32,19 @@ export class GuardarMesIvaCatedralDto {
   @Matches(/^\d{11}$/)
   cuit: string;
 
-  /** Sin mandar = no se toca lo guardado. */
+  /**
+   * Sin mandar = no se toca lo guardado. El `@Type` hace falta: con la conversión implícita
+   * del `ValidationPipe`, sin él cada comprobante llega vacío (`[]`) y la validación lo rechaza.
+   */
   @IsOptional()
   @IsArray()
   @IsObject({ each: true })
+  @Type(() => Object)
   compras?: Record<string, unknown>[];
 
   @IsOptional()
   @IsArray()
   @IsObject({ each: true })
+  @Type(() => Object)
   ventas?: Record<string, unknown>[];
 }
