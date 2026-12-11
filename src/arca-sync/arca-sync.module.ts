@@ -13,6 +13,8 @@ import { ARCA_PORTAL_PORT } from './ports/arca-portal.port';
 import { ArcaPlaywrightAdapter } from './adapters/arca-playwright.adapter';
 import { ArcaSyncService } from './arca-sync.service';
 import { ArcaSyncController } from './arca-sync.controller';
+import { AlertasArcaService } from './alertas-arca.service';
+import { AlertaArcaEstado, AlertaArcaEstadoSchema } from './schemas/alerta-arca-estado.schema';
 import {
   IvaCatedralForma,
   IvaCatedralFormaSchema,
@@ -36,6 +38,7 @@ import { PercepcionesArbaController } from './percepciones-arba.controller';
     MongooseModule.forFeature([
       { name: Cliente.name, schema: ClienteSchema },
       { name: ArcaSincronizacion.name, schema: ArcaSincronizacionSchema },
+      { name: AlertaArcaEstado.name, schema: AlertaArcaEstadoSchema },
       { name: IvaCatedralForma.name, schema: IvaCatedralFormaSchema },
       { name: IvaCatedralMes.name, schema: IvaCatedralMesSchema },
       { name: PercepcionesArbaMes.name, schema: PercepcionesArbaMesSchema },
@@ -46,6 +49,7 @@ import { PercepcionesArbaController } from './percepciones-arba.controller';
   controllers: [ArcaSyncController, IvaCatedralController, PercepcionesArbaController],
   providers: [
     ArcaSyncService,
+    AlertasArcaService,
     IvaCatedralService,
     PercepcionesArbaService,
     PercepcionesArbaLectorService,

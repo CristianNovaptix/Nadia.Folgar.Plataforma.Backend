@@ -25,6 +25,10 @@ export class AlertaTareaEstado {
   @Prop({ default: false })
   leida: boolean;
 
+  /** Guardada fuera de la bandeja, sin borrarla. */
+  @Prop({ default: false })
+  archivada: boolean;
+
   @Prop({ default: false })
   enPapelera: boolean;
 

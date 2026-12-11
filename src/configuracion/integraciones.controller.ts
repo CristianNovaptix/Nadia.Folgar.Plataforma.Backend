@@ -69,7 +69,7 @@ export class IntegracionesController {
   ) {
     return this.integracionesService.actualizarConfigNotificaciones(
       new Types.ObjectId(user.estudioId),
-      dto.anticipacionAvisoTareasHoras,
+      dto,
     );
   }
 }
