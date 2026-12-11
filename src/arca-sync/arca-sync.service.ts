@@ -32,6 +32,21 @@ export interface ClienteArcaResumen {
 }
 
 /**
+ * Cliente cuyas ventas y compras no se pueden bajar de ARCA, con qué hay que corregir.
+ * Solo para la Contadora (rol `admin`).
+ */
+export interface AlertaSincronizacionArca {
+  clienteId: string;
+  nombre: string;
+  cuit: string;
+  /** Usuario de ARCA cargado en la ficha (puede ser el de quien lo representa). */
+  usuario: string;
+  motivo: 'sin_clave' | 'clave_rechazada' | 'sin_relacion' | 'sin_comprobantes';
+  detalle: string;
+  ultimoIntento?: Date;
+}
+
+/**
  * Clientes activos con usuario y contraseña de ARCA cargados. `$ne: false` y no
  * `true`: hay clientes cargados antes de que existiera el campo `activo` que no lo
  * tienen guardado, y el resto de la plataforma los trata como activos.
@@ -96,6 +111,108 @@ export class ArcaSyncService {
       if (resultado.estado === ArcaSincronizacionEstado.ERROR) errores += 1;
     }
     this.logger.log(`sincronizarTodos: clientes=${clientes.length} errores=${errores}`);
+  }
+
+  /**
+   * Clientes activos con CUIT cuyas ventas y compras de "Mis Comprobantes" no se
+   * pudieron bajar: sin clave fiscal, clave rechazada, la clave no los representa o
+   * falta habilitar Mis Comprobantes en el Administrador de Relaciones. Un cliente
+   * sin clave propia no alerta si otro cliente ya lo trae como representado.
+   */
+  async alertas(estudioId: Types.ObjectId): Promise<AlertaSincronizacionArca[]> {
+    const [clientes, sincronizaciones] = await Promise.all([
+      this.clienteModel
+        .find({ estudioId, activo: { $ne: false }, cuit: { $exists: true, $ne: '' } })
+        .select('nombre cuit credencialesArca.usuario credencialesArca.passwordCifrada')
+        .sort({ nombre: 1 })
+        .lean()
+        .exec(),
+      // Solo lo necesario de cada CUIT: si trajo comprobantes y la nota de ARCA.
+      this.sincronizacionModel
+        .aggregate<{
+          clienteId: Types.ObjectId;
+          estado: ArcaSincronizacionEstado;
+          ultimoError?: string;
+          ultimoIntento?: Date;
+          porCuit: { k: string; comprobantes: boolean; nota?: string }[];
+        }>([
+          { $match: { estudioId } },
+          {
+            $project: {
+              clienteId: 1,
+              estado: 1,
+              ultimoError: 1,
+              ultimoIntento: 1,
+              porCuit: {
+                $map: {
+                  input: { $objectToArray: { $ifNull: ['$datosPorCuit', {}] } },
+                  as: 'd',
+                  in: {
+                    k: '$$d.k',
+                    comprobantes: { $isArray: '$$d.v.comprobantes' },
+                    nota: '$$d.v.notas.comprobantes',
+                  },
+                },
+              },
+            },
+          },
+        ])
+        .exec(),
+    ]);
+    const porCliente = new Map(sincronizaciones.map((s) => [s.clienteId.toString(), s]));
+    const conComprobantes = new Set(
+      sincronizaciones.flatMap((s) => s.porCuit.filter((d) => d.comprobantes).map((d) => d.k)),
+    );
+
+    const alertas: AlertaSincronizacionArca[] = [];
+    for (const cliente of clientes) {
+      const cuit = (cliente.cuit ?? '').replace(/\D/g, '');
+      if (cuit.length !== 11) continue;
+      const usuario = cliente.credencialesArca?.usuario ?? '';
+      const base = { clienteId: cliente._id.toString(), nombre: cliente.nombre, cuit: cliente.cuit, usuario };
+      const tieneClave = Boolean(usuario && cliente.credencialesArca?.passwordCifrada);
+      const sync = porCliente.get(cliente._id.toString());
+      if (!tieneClave) {
+        if (!conComprobantes.has(cuit)) {
+          alertas.push({
+            ...base,
+            motivo: 'sin_clave',
+            detalle: 'No tiene la clave fiscal de ARCA cargada en su ficha.',
+          });
+        }
+        continue;
+      }
+      // Todavía no se sincronizó (se hace sola a la noche): no hay nada que corregir aún.
+      if (!sync || sync.estado === ArcaSincronizacionEstado.SINCRONIZANDO) continue;
+      const alerta = { ...base, ultimoIntento: sync.ultimoIntento };
+      if (sync.estado === ArcaSincronizacionEstado.ERROR) {
+        alertas.push({
+          ...alerta,
+          motivo: 'clave_rechazada',
+          detalle: `No se pudo entrar a ARCA con el usuario ${usuario}: ${sync.ultimoError ?? 'error desconocido'}. Revisá la clave fiscal.`,
+        });
+        continue;
+      }
+      const datos = sync.porCuit.find((d) => d.k === cuit);
+      if (!datos) {
+        alertas.push({
+          ...alerta,
+          motivo: 'sin_relacion',
+          detalle:
+            `La clave fiscal de ${usuario} no representa al CUIT ${cliente.cuit}. ` +
+            'Hay que asignar la relación en el Administrador de Relaciones de ARCA.',
+        });
+      } else if (!datos.comprobantes) {
+        alertas.push({
+          ...alerta,
+          motivo: 'sin_comprobantes',
+          detalle:
+            datos.nota ??
+            `No se pudieron bajar las ventas y compras de "Mis Comprobantes" del CUIT ${cliente.cuit}.`,
+        });
+      }
+    }
+    return alertas;
   }
 
   private sincronizar(cliente: ClienteDocument): Promise<ArcaSincronizacionDocument> {

@@ -5,6 +5,11 @@ export class UpdateAlertaTareaDto {
   @IsBoolean()
   leida?: boolean;
 
+  /** `false` = devolverla a la bandeja. */
+  @IsOptional()
+  @IsBoolean()
+  archivada?: boolean;
+
   /** `false` = restaurar desde la papelera. */
   @IsOptional()
   @IsBoolean()

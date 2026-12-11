@@ -25,6 +25,36 @@ export class GoogleCalendarCuenta {
   /** `nextSyncToken` de Google: desde dónde leer los cambios hechos en su calendario. */
   @Prop()
   syncToken?: string;
+
+  /** Última vez que se leyeron sus cambios (por push o por el cron de respaldo). */
+  @Prop()
+  ultimaSincronizacion?: Date;
+
+  /**
+   * Canal de push (`events.watch`): Google avisa a `GOOGLE_CALENDAR_WEBHOOK_URL`
+   * cada cambio en su calendario. `canalToken` viaja en cada aviso y se compara
+   * para descartar llamadas que no vengan de Google. Vence (`canalExpira`) y se
+   * renueva solo antes de que pase.
+   */
+  @Prop({ index: true })
+  canalId?: string;
+
+  @Prop()
+  canalResourceId?: string;
+
+  @Prop()
+  canalToken?: string;
+
+  @Prop()
+  canalExpira?: Date;
+
+  /**
+   * Google rechazó el refresh token (la usuaria revocó el acceso o, con la app
+   * en modo "Prueba" de Google Cloud, venció a los 7 días): hay que volver a
+   * conectar. Mientras tanto no se intenta sincronizar esta cuenta.
+   */
+  @Prop({ default: false })
+  requiereReconexion: boolean;
 }
 
 export const GoogleCalendarCuentaSchema = SchemaFactory.createForClass(GoogleCalendarCuenta);

@@ -9,6 +9,7 @@ import {
   presentacionesAceptadas,
   type PortalVencimiento,
   type SetiPresentacion,
+  cuitRepresentado,
 } from './arca-mapeos';
 
 // Respuestas con la misma forma que devuelve ARCA (datos de ejemplo).
@@ -146,6 +147,13 @@ describe('arca-mapeos', () => {
     expect(mapearComprobante(recibido, 'compra', clases)).toMatchObject({
       tipo: 'compra', cuitContraparte: '30500036911', importeTotal: 14324.73, iva: 2308.67,
     });
+    // Desglose para el archivo de IVA de Catedral: solo lo distinto de 0.
+    expect(mapearComprobante(emitido, 'venta', clases)).toMatchObject({
+      codigo: 1, detalle: { neto21: 2243450, iva21: 471124.5 },
+    });
+    expect(mapearComprobante(recibido, 'compra', clases).detalle).toEqual({
+      neto21: 10993.65, iva21: 2308.67, noGravado: 120.93,
+    });
   });
 });
 
@@ -219,5 +227,14 @@ describe('arca-mapeos — cuenta corriente de autónomos/monotributistas (CCMA)'
     expect(cc.movimientos[1]).toMatchObject({ descripcion: 'Saldo', saldo: -76993.48, debe: undefined });
     expect(cc.movimientos[2]).toMatchObject({ haber: 66389.76, debe: undefined });
     expect(cc.movimientos[3]).toMatchObject({ saldo: 0 });
+  });
+});
+
+describe('cuitRepresentado', () => {
+  it('lee el CUIT de la persona representada del encabezado de Mis Comprobantes', () => {
+    const encabezado =
+      'MIS COMPROBANTES RUETA GERMAN RUBEN [20-31448546-8] REPRESENTANDO A: SEGURIDAD PRIVADA G.R. SA [30-70895255-5]';
+    expect(cuitRepresentado(encabezado)).toBe('30708952555');
+    expect(cuitRepresentado('Mis Comprobantes sin encabezado')).toBeNull();
   });
 });

@@ -31,6 +31,23 @@ export interface CredencialDescifrada {
  * proveedor real (`ProveedorIaValidatorService`) antes de cifrarla y
  * guardarla, para que el flujo sea confiable pese a no ser un clic único.
  */
+export interface ConfigNotificaciones {
+  anticipacionAvisoTareasHoras: number;
+  avisarTareas: boolean;
+  avisarSincronizacionArca: boolean;
+  notificacionesApagadas: string[];
+}
+
+/** Los estudios anteriores a estas opciones no las tienen guardadas: valen "sí". */
+const configNotificaciones = (
+  estudio: Partial<ConfigNotificaciones> | null,
+): ConfigNotificaciones => ({
+  anticipacionAvisoTareasHoras: estudio?.anticipacionAvisoTareasHoras ?? 48,
+  avisarTareas: estudio?.avisarTareas ?? true,
+  avisarSincronizacionArca: estudio?.avisarSincronizacionArca ?? true,
+  notificacionesApagadas: estudio?.notificacionesApagadas ?? [],
+});
+
 @Injectable()
 export class IntegracionesService {
   private readonly logger = new Logger(IntegracionesService.name);
@@ -107,24 +124,22 @@ export class IntegracionesService {
     return estudio;
   }
 
-  async obtenerConfigNotificaciones(
-    estudioId: Types.ObjectId,
-  ): Promise<{ anticipacionAvisoTareasHoras: number }> {
+  async obtenerConfigNotificaciones(estudioId: Types.ObjectId): Promise<ConfigNotificaciones> {
     const estudio = await this.estudioModel.findById(estudioId).exec();
-    return { anticipacionAvisoTareasHoras: estudio?.anticipacionAvisoTareasHoras ?? 48 };
+    return configNotificaciones(estudio);
   }
 
+  /** Solo cambia lo que viene: un cliente viejo que manda solo la anticipación no apaga nada. */
   async actualizarConfigNotificaciones(
     estudioId: Types.ObjectId,
-    anticipacionAvisoTareasHoras: number,
-  ): Promise<{ anticipacionAvisoTareasHoras: number }> {
-    const estudio = await this.estudioModel
-      .findByIdAndUpdate(estudioId, { anticipacionAvisoTareasHoras }, { new: true })
-      .exec();
+    cambios: Partial<ConfigNotificaciones>,
+  ): Promise<ConfigNotificaciones> {
+    const set = Object.fromEntries(Object.entries(cambios).filter(([, v]) => v !== undefined));
+    const estudio = await this.estudioModel.findByIdAndUpdate(estudioId, set, { new: true }).exec();
     if (!estudio) {
       throw new NotFoundException('Estudio no encontrado');
     }
-    return { anticipacionAvisoTareasHoras: estudio.anticipacionAvisoTareasHoras };
+    return configNotificaciones(estudio);
   }
 
   /** Uso interno de `AiProviderResolverService` — nunca se expone vía controller. */

@@ -1,5 +1,6 @@
 import type {
   ArcaComprobante,
+  ArcaComprobanteDetalle,
   ArcaPresentacion,
   ArcaVencimiento,
   ArcaCuentaCorriente,
@@ -19,7 +20,7 @@ export interface PortalVencimiento {
   idImpuesto: number;
   periodo: number; // 202500 = anual 2025, 202609 = septiembre 2026
   anticipoCuota: number;
-  tipoOperacion: 'PAGO' | 'PRESENTACION' | string;
+  tipoOperacion: string; // 'PAGO', 'PRESENTACION'…
   vencimiento: number; // epoch ms
   formularios?: string;
   descImpuesto: string;
@@ -82,7 +83,10 @@ function periodoSeti(periodo: string): string {
 /** "2026-09-18 14:44:27.000" (hora argentina) → ISO. */
 export function fechaSeti(fecha?: string | null): string | undefined {
   if (!fecha) return undefined;
-  const limpia = fecha.trim().replace(' ', 'T').replace(/\.\d+$/, '');
+  const limpia = fecha
+    .trim()
+    .replace(' ', 'T')
+    .replace(/\.\d+$/, '');
   const d = new Date(`${/^\d{4}-\d{2}-\d{2}$/.test(limpia) ? `${limpia}T00:00:00` : limpia}-03:00`);
   return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
@@ -100,7 +104,9 @@ function clavePresentacion(formulario: string, periodo: string): string {
 
 export function presentacionesAceptadas(presentadas: SetiPresentacion[]): Set<string> {
   return new Set(
-    presentadas.filter((p) => p.estado === 1).map((p) => clavePresentacion(p.formulario, periodoSeti(p.periodo))),
+    presentadas
+      .filter((p) => p.estado === 1)
+      .map((p) => clavePresentacion(p.formulario, periodoSeti(p.periodo))),
   );
 }
 
@@ -115,7 +121,9 @@ export function mapearVencimientos(
       const esPresentacion = v.tipoOperacion === 'PRESENTACION';
       const cumplido =
         esPresentacion &&
-        (v.formularios ?? '').split(/[,\s]+/).some((f) => f && aceptadas.has(clavePresentacion(f, periodo)));
+        (v.formularios ?? '')
+          .split(/[,\s]+/)
+          .some((f) => f && aceptadas.has(clavePresentacion(f, periodo)));
       const dias = (v.vencimiento - hoy.getTime()) / DIA_MS;
       const estado: ArcaVencimiento['estado'] = cumplido
         ? 'cumplido'
@@ -154,7 +162,8 @@ export function mapearPresentaciones(
     }
   }
   const impuestoDe = (formulario: string) =>
-    impuestoPorFormulario.get(numeroFormulario(formulario)) ?? `Formulario ${numeroFormulario(formulario)}`;
+    impuestoPorFormulario.get(numeroFormulario(formulario)) ??
+    `Formulario ${numeroFormulario(formulario)}`;
 
   const resultado: ArcaPresentacion[] = presentadas.map((p) => ({
     impuesto: impuestoDe(p.formulario),
@@ -170,20 +179,30 @@ export function mapearPresentaciones(
     const periodoTexto = texto(f.periodo ?? f.periodoFiscal);
     const periodo = periodoTexto ? periodoNumerico(periodoTexto) : '—';
     // SETI manda el impuesto como `{ codigo, descripcion }`; Cuentas Tributarias, en `descImpuesto`.
-    const impuestoObjeto = typeof f.impuesto === 'object' && f.impuesto ? (f.impuesto as Record<string, unknown>) : null;
+    const impuestoObjeto =
+      typeof f.impuesto === 'object' && f.impuesto ? (f.impuesto as Record<string, unknown>) : null;
     const impuesto =
       capitalizar(
-        texto(f.descImpuesto ?? f.impuestoDescripcion ?? f.descripcionImpuesto ?? impuestoObjeto?.descripcion),
+        texto(
+          f.descImpuesto ??
+            f.impuestoDescripcion ??
+            f.descripcionImpuesto ??
+            impuestoObjeto?.descripcion,
+        ),
       ) || (formulario ? impuestoDe(formulario) : 'Sin detalle');
     const concepto = texto(f.descConcepto);
     // SETI y Cuentas Tributarias informan las mismas DDJJ faltantes (con el nombre del
     // impuesto escrito distinto): se cruzan por código de impuesto + concepto + período.
-    const codigoImpuesto = texto(impuestoObjeto?.codigo ?? (impuestoObjeto ? '' : f.impuesto)) || impuesto;
+    const codigoImpuesto =
+      texto(impuestoObjeto?.codigo ?? (impuestoObjeto ? '' : f.impuesto)) || impuesto;
     const clave = `${codigoImpuesto}|${texto(f.concepto)}|${periodo}`;
     if (pendientesVistas.has(clave)) continue;
     pendientesVistas.add(clave);
     resultado.push({
-      impuesto: concepto && !/declaraci[oó]n jurada/i.test(concepto) ? `${impuesto} — ${capitalizar(concepto)}` : impuesto,
+      impuesto:
+        concepto && !/declaraci[oó]n jurada/i.test(concepto)
+          ? `${impuesto} — ${capitalizar(concepto)}`
+          : impuesto,
       formulario: formulario || undefined,
       periodo,
       fechaVencimiento:
@@ -199,7 +218,10 @@ export function mapearPresentaciones(
     const formularios = (v.formularios ?? '').split(/[,\s]+/).filter(Boolean);
     if (formularios.some((f) => aceptadas.has(clavePresentacion(f, periodo)))) continue;
     const yaListada = resultado.some(
-      (r) => r.estado === 'pendiente' && r.periodo === periodo && formularios.includes(numeroFormulario(r.formulario ?? '')),
+      (r) =>
+        r.estado === 'pendiente' &&
+        r.periodo === periodo &&
+        formularios.includes(numeroFormulario(r.formulario ?? '')),
     );
     if (yaListada) continue;
     resultado.push({
@@ -267,13 +289,46 @@ export function mapearComprobante(
     razonSocialContraparte: fila[12] ?? undefined,
     importeTotal: Number(fila[fila.length - 2] ?? 0),
     iva: Number(fila[fila.length - 4] ?? 0),
+    codigo: Number(codigo) || undefined,
+    detalle: detalleComprobante(fila),
   };
+}
+
+/** Posición de cada importe contando desde el final de la fila (igual en emitidos y recibidos). */
+const IMPORTES_DESDE_EL_FINAL: [keyof ArcaComprobanteDetalle, number][] = [
+  ['neto0', 34],
+  ['iva25', 32],
+  ['neto25', 30],
+  ['iva5', 28],
+  ['neto5', 26],
+  ['iva105', 24],
+  ['neto105', 22],
+  ['iva21', 20],
+  ['neto21', 18],
+  ['iva27', 16],
+  ['neto27', 14],
+  ['noGravado', 10],
+  ['exento', 8],
+  ['otrosTributos', 6],
+];
+
+function detalleComprobante(fila: (string | null)[]): ArcaComprobanteDetalle | undefined {
+  const detalle: ArcaComprobanteDetalle = {};
+  for (const [campo, desdeElFinal] of IMPORTES_DESDE_EL_FINAL) {
+    const valor = Math.abs(Number(fila[fila.length - desdeElFinal] ?? 0));
+    if (valor) (detalle[campo] as number) = valor;
+  }
+  if (fila[5] && fila[5] !== fila[4]) detalle.numeroHasta = fila[5];
+  if (fila[10] && Number(fila[10]) !== 80) detalle.tipoDocContraparte = Number(fila[10]);
+  return Object.keys(detalle).length ? detalle : undefined;
 }
 
 function capitalizar(textoArca: string): string {
   const t = textoArca.trim().toLowerCase();
   // Siglas del dominio en mayúscula, como en el resto de la plataforma.
-  return (t.charAt(0).toUpperCase() + t.slice(1)).replace(/\b(iva|suss|ddjj|arca|cuit)\b/gi, (s) => s.toUpperCase());
+  return (t.charAt(0).toUpperCase() + t.slice(1)).replace(/\b(iva|suss|ddjj|arca|cuit)\b/gi, (s) =>
+    s.toUpperCase(),
+  );
 }
 
 /**
@@ -339,7 +394,12 @@ const periodoCcma = (mmaaaa: string) => `${mmaaaa.slice(3)}-${mmaaaa.slice(0, 2)
  * con un renglón "Saldo" (entre paréntesis = deuda). `resumen`: texto del recuadro
  * "Última deuda calculada" (totales deudor/acreedor). `desde`/`hasta` en MM/AAAA.
  */
-export function mapearCuentaCorriente(filas: string[][], resumen: string, desde: string, hasta: string): ArcaCuentaCorriente {
+export function mapearCuentaCorriente(
+  filas: string[][],
+  resumen: string,
+  desde: string,
+  hasta: string,
+): ArcaCuentaCorriente {
   const valor = (re: RegExp, n = 0) => {
     const m = [...resumen.matchAll(re)][n];
     return m ? (importeCcma(m[1]) ?? 0) : 0;
@@ -378,9 +438,12 @@ export function mapearCuentaCorriente(filas: string[][], resumen: string, desde:
  * `getVencimientos(cuit)` de Cuentas Tributarias — se usa para los representados,
  * porque la agenda del portal solo responde para el CUIT con el que se entró.
  */
-export function mapearVencimientosCtacte(vencimientos: Record<string, unknown>[], hoy = new Date()): ArcaVencimiento[] {
+export function mapearVencimientosCtacte(
+  vencimientos: Record<string, unknown>[],
+  hoy = new Date(),
+): ArcaVencimiento[] {
   return vencimientos
-    .map((v) => {
+    .map((v): ArcaVencimiento => {
       const fecha = fechaSeti(texto(v.fechaVencimiento)) ?? new Date().toISOString();
       const dias = (new Date(fecha).getTime() - hoy.getTime()) / DIA_MS;
       const cuota = Number(v.anticipoCuota ?? 0);
@@ -390,12 +453,21 @@ export function mapearVencimientosCtacte(vencimientos: Record<string, unknown>[]
         impuesto: capitalizar(texto(v.descImpuesto)),
         periodo: periodoNumerico(texto(v.periodoFiscal)),
         fecha,
-        estado: (dias < 0 ? 'vencido' : dias <= 7 ? 'pendiente' : 'proximo') as ArcaVencimiento['estado'],
+        estado: dias < 0 ? 'vencido' : dias <= 7 ? 'pendiente' : 'proximo',
       };
     })
     .sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 
 function texto(valor: unknown): string {
-  return valor === null || valor === undefined ? '' : String(valor).trim();
+  if (valor === null || valor === undefined) return '';
+  // Vienen del JSON de ARCA: texto, número o booleano.
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string
+  return String(valor).trim();
+}
+
+/** CUIT de "Representando a: NOMBRE [30-70895255-5]" del encabezado de Mis Comprobantes. */
+export function cuitRepresentado(texto: string): string | null {
+  const m = /representando a:?[^[]*\[(\d{2})-?(\d{8})-?(\d)\]/i.exec(texto);
+  return m ? `${m[1]}${m[2]}${m[3]}` : null;
 }

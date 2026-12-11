@@ -38,6 +38,34 @@ export interface ArcaComprobante {
   razonSocialContraparte?: string;
   importeTotal: number;
   iva: number;
+  /** Código de ARCA del tipo de comprobante (1 = Factura A, 11 = Factura C…). */
+  codigo?: number;
+  /** Importes desglosados, para armar el archivo de IVA de Catedral. Solo los distintos de 0. */
+  detalle?: ArcaComprobanteDetalle;
+}
+
+/**
+ * Desglose de un comprobante de "Mis Comprobantes". ARCA no separa ahí las
+ * percepciones ni los impuestos internos: vienen todos juntos en `otrosTributos`.
+ */
+export interface ArcaComprobanteDetalle {
+  numeroHasta?: string;
+  /** 80 = CUIT, 96 = DNI… */
+  tipoDocContraparte?: number;
+  neto0?: number;
+  neto25?: number;
+  iva25?: number;
+  neto5?: number;
+  iva5?: number;
+  neto105?: number;
+  iva105?: number;
+  neto21?: number;
+  iva21?: number;
+  neto27?: number;
+  iva27?: number;
+  noGravado?: number;
+  exento?: number;
+  otrosTributos?: number;
 }
 
 /** VEP generados para el contribuyente (incluso por terceros). */

@@ -18,6 +18,10 @@ import { IvaTareasController } from './iva-tareas.controller';
 import { AlertasTareasController } from './alertas-tareas.controller';
 import { AlertasTareasService } from './alertas-tareas.service';
 import { AlertaTareaEstado, AlertaTareaEstadoSchema } from './schemas/alerta-tarea-estado.schema';
+import {
+  AlertaTareaLlegada,
+  AlertaTareaLlegadaSchema,
+} from './schemas/alerta-tarea-llegada.schema';
 import { DocumentoTextoExtractorService } from './documento-texto-extractor.service';
 import { AI_TAREAS_DOCUMENTO_PORT } from './ports/ai-tareas-documento.port';
 import { AiTareasDocumentoStubAdapter } from './adapters/ai-tareas-documento-stub.adapter';
@@ -48,6 +52,7 @@ import { OpenAiTareasDocumentoAdapter } from './adapters/openai-tareas-documento
       { name: User.name, schema: UserSchema },
       { name: RegimenFiscalConfig.name, schema: RegimenFiscalConfigSchema },
       { name: AlertaTareaEstado.name, schema: AlertaTareaEstadoSchema },
+      { name: AlertaTareaLlegada.name, schema: AlertaTareaLlegadaSchema },
     ]),
   ],
   controllers: [IvaTareasController, AlertasTareasController, TareasAutomaticasController],

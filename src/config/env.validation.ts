@@ -22,6 +22,12 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CALLBACK_URL: z.string().url().optional(),
   /** Vuelta de Google al conectar Google Calendar ("Sincronizar cuenta" de la Agenda). */
   GOOGLE_CALENDAR_CALLBACK_URL: z.string().url().optional(),
+  /**
+   * URL pública (https) a la que Google avisa cada cambio en el calendario de
+   * una cuenta conectada (`POST /google-calendar/notificaciones`). Sin ella no
+   * hay push: los cambios se leen igual, pero cada 2 minutos.
+   */
+  GOOGLE_CALENDAR_WEBHOOK_URL: z.string().url().optional(),
   LINKEDIN_OAUTH_CLIENT_ID: z.string().optional(),
   LINKEDIN_OAUTH_CLIENT_SECRET: z.string().optional(),
   LINKEDIN_OAUTH_CALLBACK_URL: z.string().url().optional(),

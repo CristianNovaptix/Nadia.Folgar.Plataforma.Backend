@@ -16,7 +16,6 @@ import {
   ChecklistItem,
   Etiqueta,
   EstadoTarea,
-  Jurisdiccion,
   TareaPresentacion,
   TareaPresentacionDocument,
 } from './schemas/tarea-presentacion.schema';
@@ -171,7 +170,10 @@ export class IvaTareasService {
     /** Solo el cron lo pasa: omite las obligaciones cuyo `diaInicio` todavía no llegó. */
     diaDelMes?: number,
   ): Promise<GenerarTareasResultado> {
-    const filtroClientes: FilterQuery<ClienteDocument> = { activo: true, regimenFiscal: { $exists: true, $ne: null } };
+    const filtroClientes: FilterQuery<ClienteDocument> = {
+      activo: true,
+      regimenFiscal: { $exists: true, $ne: null },
+    };
     if (estudioId) {
       filtroClientes.estudioId = estudioId;
     }
@@ -191,7 +193,9 @@ export class IvaTareasService {
     for (const cliente of clientes) {
       const obligaciones =
         configs.find(
-          (c) => c.regimen === cliente.regimenFiscal && String(c.estudioId) === String(cliente.estudioId),
+          (c) =>
+            c.regimen === cliente.regimenFiscal &&
+            String(c.estudioId) === String(cliente.estudioId),
         )?.obligaciones ?? [];
 
       for (const obligacion of obligaciones) {
@@ -806,7 +810,9 @@ export class IvaTareasService {
     tareaId: string,
     adjuntoId: string,
     estudioId: Types.ObjectId,
-  ): Promise<{ portadaAdjunto: { _id: string; contentType: string; contenidoBase64: string } | null }> {
+  ): Promise<{
+    portadaAdjunto: { _id: string; contentType: string; contenidoBase64: string } | null;
+  }> {
     const tarea = await this.findOneTarea(tareaId, estudioId);
 
     const adjunto = await this.adjuntoModel
@@ -824,7 +830,11 @@ export class IvaTareasService {
         : null;
       return {
         portadaAdjunto: actual
-          ? { _id: actual._id.toString(), contentType: actual.contentType, contenidoBase64: actual.contenidoBase64 }
+          ? {
+              _id: actual._id.toString(),
+              contentType: actual.contentType,
+              contenidoBase64: actual.contenidoBase64,
+            }
           : null,
       };
     }
@@ -838,7 +848,11 @@ export class IvaTareasService {
     await tarea.save();
     return {
       portadaAdjunto: siguiente
-        ? { _id: siguiente._id.toString(), contentType: siguiente.contentType, contenidoBase64: siguiente.contenidoBase64 }
+        ? {
+            _id: siguiente._id.toString(),
+            contentType: siguiente.contentType,
+            contenidoBase64: siguiente.contenidoBase64,
+          }
         : null,
     };
   }

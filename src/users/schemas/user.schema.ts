@@ -108,6 +108,13 @@ export class User {
   @Prop({ default: true })
   activo: boolean;
 
+  /**
+   * "Eliminar" de Personal: deja de figurar en todos lados y no puede entrar. El
+   * registro se conserva para que el historial siga mostrando quién hizo cada cosa.
+   */
+  @Prop({ default: false })
+  eliminado: boolean;
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Estudio', required: true })
   estudioId: Types.ObjectId;
 

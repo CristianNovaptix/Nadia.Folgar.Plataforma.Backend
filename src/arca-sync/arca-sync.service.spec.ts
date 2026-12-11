@@ -23,7 +23,12 @@ describe('ArcaSyncService', () => {
   };
 
   const clienteModel: any = { findOne: jest.fn(), find: jest.fn() };
-  const sincronizacionModel: any = { updateOne: jest.fn(), findOneAndUpdate: jest.fn(), findOne: jest.fn() };
+  const sincronizacionModel: any = {
+    updateOne: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    findOne: jest.fn(),
+    aggregate: jest.fn(),
+  };
   const arcaPortal: any = { sincronizar: jest.fn() };
   const secretCipher: any = { decrypt: jest.fn().mockReturnValue('clave-real') };
 
@@ -42,21 +47,36 @@ describe('ArcaSyncService', () => {
     clienteModel.findOne.mockReturnValue(exec(cliente));
     sincronizacionModel.updateOne.mockReturnValue(exec(undefined));
     sincronizacionModel.findOneAndUpdate.mockImplementation((_f: unknown, update: any) =>
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
       exec({ ...update.$set }),
     );
   });
 
   it('entra con el CUIT solo en dígitos y la clave descifrada, y guarda los datos de cada representado', async () => {
-    const datos = { vencimientos: [], deudas: [], cuentaCorriente: null, comprobantes: null, veps: null, presentaciones: null, notas: {} };
+    const datos = {
+      vencimientos: [],
+      deudas: [],
+      cuentaCorriente: null,
+      comprobantes: null,
+      veps: null,
+      presentaciones: null,
+      notas: {},
+    };
     const contribuyentes = [
       { cuit: '20111111112', nombre: 'CLIENTE ARCA' },
       { cuit: '30222222223', nombre: 'SOCIEDAD REPRESENTADA' },
     ];
-    arcaPortal.sincronizar.mockResolvedValue({ contribuyentes, datosPorCuit: { '20111111112': datos, '30222222223': datos } });
+    arcaPortal.sincronizar.mockResolvedValue({
+      contribuyentes,
+      datosPorCuit: { '20111111112': datos, '30222222223': datos },
+    });
 
     const resumen = await service.sincronizarCliente(cliente._id.toString(), estudioId);
 
-    expect(arcaPortal.sincronizar).toHaveBeenCalledWith({ cuit: '20111111112', password: 'clave-real' });
+    expect(arcaPortal.sincronizar).toHaveBeenCalledWith({
+      cuit: '20111111112',
+      password: 'clave-real',
+    });
     expect(resumen.estado).toBe(ArcaSincronizacionEstado.OK);
     expect(resumen.contribuyentes).toEqual(contribuyentes);
     expect(resumen.datosPorCuit['30222222223']).toEqual(datos);
@@ -80,5 +100,61 @@ describe('ArcaSyncService', () => {
     expect(resumen.estado).toBe('nunca');
     expect(resumen.contribuyentes).toEqual([{ cuit: '20111111112', nombre: 'Cliente ARCA' }]);
     expect(resumen.datosPorCuit).toEqual({});
+  });
+
+  describe('alertas', () => {
+    const con = (nombre: string, cuit: string, usuario?: string) => ({
+      _id: new Types.ObjectId(),
+      nombre,
+      cuit,
+      credencialesArca: usuario ? { usuario, passwordCifrada: 'cifrada' } : undefined,
+    });
+    const listar = (clientes: unknown[]) => ({
+      select: () => ({ sort: () => ({ lean: (): unknown => exec(clientes) }) }),
+    });
+
+    it('avisa qué corregir en cada cliente al que no se le pudieron bajar los comprobantes', async () => {
+      const ok = con('Ok', '20-11111111-2', '20111111112');
+      const representado = con('Representado sin clave', '30-70895255-5');
+      const sinClave = con('Sin clave', '27-22222222-3');
+      const rechazada = con('Rechazada', '20-33333333-4', '20333333334');
+      const sinRelacion = con('Sin relación', '30-44444444-5', '20314485468');
+      const sinMcmp = con('Sin Mis Comprobantes', '20-55555555-6', '20555555556');
+      clienteModel.find.mockReturnValue(listar([ok, representado, sinClave, rechazada, sinRelacion, sinMcmp]));
+      sincronizacionModel.aggregate.mockReturnValue(
+        exec([
+          {
+            clienteId: ok._id,
+            estado: ArcaSincronizacionEstado.OK,
+            porCuit: [
+              { k: '20111111112', comprobantes: true },
+              { k: '30708952555', comprobantes: true },
+            ],
+          },
+          { clienteId: rechazada._id, estado: ArcaSincronizacionEstado.ERROR, ultimoError: 'Clave incorrecta', porCuit: [] },
+          {
+            clienteId: sinRelacion._id,
+            estado: ArcaSincronizacionEstado.OK,
+            porCuit: [{ k: '20314485468', comprobantes: true }],
+          },
+          {
+            clienteId: sinMcmp._id,
+            estado: ArcaSincronizacionEstado.OK,
+            porCuit: [{ k: '20555555556', comprobantes: false, nota: 'ARCA no ofrece "Mis Comprobantes"' }],
+          },
+        ]),
+      );
+
+      const alertas = await service.alertas(estudioId);
+
+      expect(alertas.map((a) => [a.nombre, a.motivo])).toEqual([
+        ['Sin clave', 'sin_clave'],
+        ['Rechazada', 'clave_rechazada'],
+        ['Sin relación', 'sin_relacion'],
+        ['Sin Mis Comprobantes', 'sin_comprobantes'],
+      ]);
+      expect(alertas[1].detalle).toContain('Clave incorrecta');
+      expect(alertas[3].detalle).toBe('ARCA no ofrece "Mis Comprobantes"');
+    });
   });
 });

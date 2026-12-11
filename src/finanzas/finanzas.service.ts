@@ -646,7 +646,9 @@ export class FinanzasService {
     const idDe = (valor: unknown) =>
       valor && typeof valor === 'object' && '_id' in valor
         ? String((valor as { _id: unknown })._id)
-        : String(valor ?? '');
+        : // Un ObjectId (o un id en texto): String() da el hexadecimal.
+          // eslint-disable-next-line @typescript-eslint/no-base-to-string
+          String(valor ?? '');
     return actual?.facturas?.length
       ? actual.facturas.map((f) => `${idDe(f.facturadorId)}:${f.porcentaje}`).join('|')
       : actual?.facturadorId
@@ -1752,7 +1754,7 @@ export class FinanzasService {
       set['adelantos.$.disponible'] = redondear(monto - usado);
       cambios.push(`importe de ${pesos(adelanto.monto)} a ${pesos(monto)}`);
     }
-    if (dto.medio !== undefined && dto.medio !== adelanto.medio) {
+    if (dto.medio !== undefined && String(dto.medio) !== String(adelanto.medio)) {
       set['adelantos.$.medio'] = dto.medio;
       cambios.push(
         `medio de ${MEDIO_LABEL[adelanto.medio as MedioPago] ?? adelanto.medio} a ${MEDIO_LABEL[dto.medio]}`,

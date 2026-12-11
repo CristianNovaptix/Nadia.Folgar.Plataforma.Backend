@@ -65,11 +65,11 @@ export class CreateReglaClasificacionDto {
    * Split porcentual, opcional — `cuentaContableSecundariaId` y
    * `porcentajeSecundario` van juntos o ninguno (ver docstring del schema).
    */
-  @ValidateIf((dto) => dto.porcentajeSecundario !== undefined)
+  @ValidateIf((dto: CreateReglaClasificacionDto) => dto.porcentajeSecundario !== undefined)
   @IsMongoId()
   cuentaContableSecundariaId?: string;
 
-  @ValidateIf((dto) => dto.cuentaContableSecundariaId !== undefined)
+  @ValidateIf((dto: CreateReglaClasificacionDto) => dto.cuentaContableSecundariaId !== undefined)
   @IsNumber()
   @Min(0.01)
   @Max(99.99)

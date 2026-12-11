@@ -18,7 +18,7 @@ export class QueryActividadDto {
 
   /** Separados por coma: `tarea_creada,factura_emitida`. */
   @IsOptional()
-  @Transform(({ value }) =>
+  @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.split(',').filter(Boolean) : value,
   )
   @IsArray()
@@ -27,7 +27,7 @@ export class QueryActividadDto {
 
   /** Separados por coma; vacío = todos los clientes. */
   @IsOptional()
-  @Transform(({ value }) =>
+  @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.split(',').filter(Boolean) : value,
   )
   @IsArray()

@@ -138,6 +138,7 @@ describe('ClientesService', () => {
       save: jest.fn().mockResolvedValue(undefined),
       populate: jest.fn().mockResolvedValue(undefined),
     };
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     cliente.toObject = jest.fn().mockImplementation(() => ({ ...cliente }));
     clienteModelMock.findOne.mockReturnValueOnce({
       populate: jest.fn().mockReturnThis(),
@@ -701,11 +702,7 @@ describe('ClientesService', () => {
           passwordPreview: '····a123',
         };
 
-        const result = await service.revelarCredencial(
-          cliente._id.toString(),
-          'arca',
-          estudioId,
-        );
+        const result = await service.revelarCredencial(cliente._id.toString(), 'arca', estudioId);
 
         expect(secretCipherMock.decrypt).toHaveBeenCalledWith('cifrado:secreta123');
         expect(result).toEqual({ usuario: 'user.arca', password: 'secreta123' });
@@ -857,7 +854,9 @@ describe('ClientesService', () => {
       userModelMock.findOne
         .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(null) })
         .mockReturnValueOnce({ exec: jest.fn().mockResolvedValue(usuarioHuerfano) });
-      clienteModelMock.exists = jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+      clienteModelMock.exists = jest
+        .fn()
+        .mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
 
       await service.crearUsuarioPortal(cliente._id.toString(), estudioId);
 

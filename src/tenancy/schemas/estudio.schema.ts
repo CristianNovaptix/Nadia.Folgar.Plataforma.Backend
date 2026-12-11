@@ -43,6 +43,21 @@ export class Estudio {
    */
   @Prop({ default: 48 })
   anticipacionAvisoTareasHoras: number;
+
+  /** Configuración → Notificaciones: si la campanita avisa las tareas vencidas y por vencer. */
+  @Prop({ default: true })
+  avisarTareas: boolean;
+
+  /** Configuración → Notificaciones: si avisa los clientes que no se pudieron sincronizar con ARCA. */
+  @Prop({ default: true })
+  avisarSincronizacionArca: boolean;
+
+  /**
+   * Configuración → Notificaciones: tipos de aviso apagados uno por uno (`TIPOS_NOTIFICACION`
+   * del DTO): tareas vencidas / por vencer, cada motivo de ARCA y el sonido.
+   */
+  @Prop({ type: [String], default: [] })
+  notificacionesApagadas: string[];
 }
 
 export const EstudioSchema = SchemaFactory.createForClass(Estudio);
