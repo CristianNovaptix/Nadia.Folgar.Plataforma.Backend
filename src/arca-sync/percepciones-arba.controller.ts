@@ -8,6 +8,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/permissions';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
+  BorrarComprobantesDto,
   GuardarFacturasPaginaDto,
   GuardarMesPercepcionesArbaDto,
   LeerPaginaPercepcionesArbaDto,
@@ -112,6 +113,42 @@ export class PercepcionesArbaController {
       periodo,
       cuit,
       archivo,
+      new Types.ObjectId(user.estudioId),
+    );
+  }
+
+  /** Borra comprobantes leídos de las facturas (selección del Detalle). */
+  @Post(':clienteId/:periodo/comprobantes/borrar')
+  @Permissions(PERMISSIONS.NOTIFICACIONES_WRITE)
+  borrarComprobantes(
+    @Param('clienteId') clienteId: string,
+    @Param('periodo') periodo: string,
+    @Body() dto: BorrarComprobantesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.percepcionesArbaService.borrarComprobantes(
+      clienteId,
+      periodo,
+      dto,
+      new Types.ObjectId(user.estudioId),
+    );
+  }
+
+  /** Empezar de nuevo: borra facturas, CSV, correcciones y confirmación del mes. */
+  @Delete(':clienteId/:periodo')
+  @Permissions(PERMISSIONS.NOTIFICACIONES_WRITE)
+  vaciarMes(
+    @Param('clienteId') clienteId: string,
+    @Param('periodo') periodo: string,
+    @Query('cuit') cuit: string,
+    @Query('conservarAlicuotas') conservarAlicuotas: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.percepcionesArbaService.vaciarMes(
+      clienteId,
+      periodo,
+      cuit,
+      conservarAlicuotas === 'true',
       new Types.ObjectId(user.estudioId),
     );
   }

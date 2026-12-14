@@ -1,6 +1,9 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsNumber,
   IsInt,
   IsObject,
@@ -46,6 +49,11 @@ export class GuardarMesPercepcionesArbaDto {
   @IsObject()
   ediciones?: Record<string, Record<string, unknown>>;
 
+  /** Armar el mes con lo sincronizado de ARCA (sin facturas ni CSV subidos). */
+  @IsOptional()
+  @IsBoolean()
+  usarArca?: boolean;
+
   /** La colaboradora confirma el lote; `null` lo vuelve a borrador. Quién y cuándo, del token. */
   @IsOptional()
   @ValidateNested()
@@ -79,4 +87,16 @@ export class GuardarFacturasPaginaDto {
   @IsObject({ each: true })
   @Type(() => Object)
   facturas: Record<string, unknown>[];
+}
+
+export class BorrarComprobantesDto {
+  @Matches(/^\d{11}$/)
+  cuit: string;
+
+  /** Comprobantes a borrar de las facturas leídas: "tipo-puntoVenta-numero". */
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(2000)
+  @Matches(/^\d+-\d+-\d+$/, { each: true })
+  claves: string[];
 }

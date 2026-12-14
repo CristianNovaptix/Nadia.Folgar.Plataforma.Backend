@@ -15,8 +15,12 @@ describe('PercepcionesArbaService', () => {
   const estudioId = new Types.ObjectId();
   const cliente: any = { _id: new Types.ObjectId(), estudioId };
   const clienteModel: any = { findOne: jest.fn() };
-  const mesModel: any = { findOne: jest.fn(), find: jest.fn(), findOneAndUpdate: jest.fn() };
-  const paginaModel: any = { find: jest.fn(), findOneAndUpdate: jest.fn() };
+  const mesModel: any = {
+    findOne: jest.fn(),
+    find: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+  };
+  const paginaModel: any = { find: jest.fn(), findOneAndUpdate: jest.fn(), deleteMany: jest.fn() };
   const lector = { leer: jest.fn() };
 
   beforeEach(async () => {
@@ -143,6 +147,139 @@ describe('PercepcionesArbaService', () => {
       { $set: {}, $unset: { ventas: '' } },
       expect.anything(),
     );
+  });
+
+  const factura = (tipo: number, puntoVenta: number, numero: number): any => ({
+    tipo,
+    puntoVenta,
+    numero,
+    percepcion: 10,
+  });
+  const restantes = (paginas: unknown[]): void => {
+    paginaModel.find.mockReturnValue({ lean: (): unknown => exec(paginas) });
+  };
+
+  it('borrar un archivo saca las correcciones de lo que ya no está en ninguna página', async () => {
+    paginaModel.deleteMany.mockReturnValue(exec({ deletedCount: 2 }));
+    mesModel.findOne.mockReturnValue(
+      exec({ ediciones: { 'pdf-1-5-10': { excluida: true }, 'pdf-1-5-11': {}, 'arca-x': {} } }),
+    );
+    restantes([{ facturas: [factura(1, 5, 11)] }]);
+    mesModel.findOneAndUpdate.mockReturnValue(exec({ ediciones: {} }));
+
+    const r = await service.borrarArchivo(
+      String(cliente._id),
+      '2026-11',
+      '30708952555',
+      'a.pdf',
+      estudioId,
+    );
+
+    expect(paginaModel.deleteMany).toHaveBeenCalledWith(
+      expect.objectContaining({ archivo: 'a.pdf', periodo: '2026-11' }),
+    );
+    expect(mesModel.findOneAndUpdate.mock.calls[0][1]).toEqual({
+      $unset: { 'ediciones.pdf-1-5-10': '' },
+    });
+    expect(r.borradas).toBe(2);
+  });
+
+  it('borrar el último archivo deja el mes sin volver solo a lo de ARCA', async () => {
+    paginaModel.deleteMany.mockReturnValue(exec({ deletedCount: 1 }));
+    mesModel.findOne.mockReturnValue(exec(null));
+    restantes([]);
+    mesModel.findOneAndUpdate.mockReturnValue(exec({ usarArca: false }));
+
+    await service.borrarArchivo(String(cliente._id), '2026-11', '30708952555', 'a.pdf', estudioId);
+
+    expect(mesModel.findOneAndUpdate.mock.calls[0][1]).toEqual({ $set: { usarArca: false } });
+    expect(mesModel.findOneAndUpdate.mock.calls[0][2]).toMatchObject({ upsert: true });
+  });
+
+  it('borra los comprobantes elegidos de todas las páginas donde estén', async () => {
+    const pagina = (facturas: unknown[]): any => ({
+      facturas,
+      markModified: jest.fn(),
+      save: jest.fn(),
+      toObject() {
+        return { facturas: this.facturas };
+      },
+    });
+    const original = pagina([factura(1, 5, 10), factura(1, 5, 11)]);
+    const duplicado = pagina([factura(1, 5, 10)]);
+    const otra = pagina([factura(201, 2, 7)]);
+    paginaModel.find
+      .mockReturnValueOnce(exec([original, duplicado, otra]))
+      .mockReturnValue({ lean: (): unknown => exec([original, otra]) });
+    mesModel.findOne.mockReturnValue(exec(null));
+
+    const r = await service.borrarComprobantes(
+      String(cliente._id),
+      '2026-11',
+      { cuit: '30708952555', claves: ['1-5-10'] },
+      estudioId,
+    );
+
+    expect(r.borrados).toBe(1);
+    expect(original.facturas).toEqual([factura(1, 5, 11)]);
+    expect(duplicado.facturas).toEqual([]);
+    expect(original.save).toHaveBeenCalled();
+    expect(duplicado.save).toHaveBeenCalled();
+    expect(otra.save).not.toHaveBeenCalled();
+    expect(r.paginas).toHaveLength(2);
+  });
+
+  it('empezar de nuevo borra facturas, CSV, correcciones y confirmación; puede conservar las alícuotas', async () => {
+    paginaModel.deleteMany.mockReturnValue(exec({ deletedCount: 4 }));
+    mesModel.findOneAndUpdate.mockReturnValue(exec({ usarArca: false }));
+
+    const r = await service.vaciarMes(
+      String(cliente._id),
+      '2026-11',
+      '30708952555',
+      false,
+      estudioId,
+    );
+    expect(r.paginasBorradas).toBe(4);
+    expect(paginaModel.deleteMany).toHaveBeenCalledWith(
+      expect.objectContaining({ cuit: '30708952555', periodo: '2026-11' }),
+    );
+    expect(mesModel.findOneAndUpdate.mock.calls[0][1]).toEqual({
+      $set: { ediciones: {}, usarArca: false, alicuotas: {} },
+      $unset: { ventas: '', confirmacion: '' },
+    });
+
+    await service.vaciarMes(String(cliente._id), '2026-11', '30708952555', true, estudioId);
+    expect(mesModel.findOneAndUpdate.mock.calls[1][1].$set).toEqual({
+      ediciones: {},
+      usarArca: false,
+    });
+  });
+
+  it('no lista un mes vaciado sin nada guardado', async () => {
+    mesModel.find.mockReturnValue({
+      lean: (): unknown =>
+        exec([
+          {
+            periodo: '2026-10',
+            updatedAt: new Date(),
+            usarArca: false,
+            alicuotas: {},
+            ediciones: {},
+          },
+          {
+            periodo: '2026-09',
+            updatedAt: new Date(),
+            usarArca: false,
+            alicuotas: { '30663005843': 1.5 },
+          },
+        ]),
+    });
+    paginaModel.aggregate = jest.fn().mockReturnValue(exec([]));
+
+    const r = await service.listarMeses(String(cliente._id), '30708952555', estudioId);
+
+    expect(r.map((m) => m.periodo)).toEqual(['2026-09']);
   });
 
   it('guarda la página aunque la IA falle, con el error para volver a leerla', async () => {
