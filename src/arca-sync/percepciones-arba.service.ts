@@ -59,6 +59,7 @@ export class PercepcionesArbaService {
           usarArca: 1,
           alicuotas: 1,
           ediciones: 1,
+          manuales: 1,
         })
         .lean()
         .exec(),
@@ -104,6 +105,7 @@ export class PercepcionesArbaService {
       usarArca?: boolean;
       alicuotas?: Record<string, number>;
       ediciones?: Record<string, unknown>;
+      manuales?: unknown[];
     }>) {
       // Un mes vaciado ("empezar de nuevo") sin nada guardado no se lista.
       const vacio =
@@ -111,7 +113,8 @@ export class PercepcionesArbaService {
         !m.ventas &&
         !m.confirmacion &&
         !Object.keys(m.alicuotas ?? {}).length &&
-        !Object.keys(m.ediciones ?? {}).length;
+        !Object.keys(m.ediciones ?? {}).length &&
+        !m.manuales?.length;
       if (vacio && !porPeriodo.has(m.periodo)) continue;
       const fila: Record<string, unknown> = porPeriodo.get(m.periodo) ?? {
         periodo: m.periodo,
@@ -124,6 +127,7 @@ export class PercepcionesArbaService {
       porPeriodo.set(m.periodo, {
         ...fila,
         csvSubido: Boolean(m.ventas),
+        cargadosAMano: m.manuales?.length ?? 0,
         usarArca: m.usarArca,
         confirmacion: m.confirmacion ?? null,
         actualizado: actualizado && actualizado > m.updatedAt ? actualizado : m.updatedAt,
@@ -268,8 +272,8 @@ export class PercepcionesArbaService {
   }
 
   /**
-   * Empezar de nuevo: borra las facturas subidas (con lo leído), el CSV, las correcciones y
-   * la confirmación del mes. Las alícuotas del padrón se pueden conservar. El mes no vuelve
+   * Empezar de nuevo: borra las facturas subidas (con lo leído), el CSV, lo cargado a mano,
+   * las correcciones y la confirmación del mes. Las alícuotas del padrón se pueden conservar. El mes no vuelve
    * a armarse solo con lo sincronizado de ARCA (`usarArca: false`); si no queda nada, no
    * aparece en el listado.
    */
@@ -293,7 +297,7 @@ export class PercepcionesArbaService {
             usarArca: false,
             ...(conservarAlicuotas ? {} : { alicuotas: {} }),
           },
-          $unset: { ventas: '', confirmacion: '' },
+          $unset: { ventas: '', confirmacion: '', manuales: '' },
         },
         { new: true, upsert: true, setDefaultsOnInsert: true },
       )
@@ -387,6 +391,21 @@ export class PercepcionesArbaService {
     if (dto.ventas === null) unset.ventas = '';
     else if (dto.ventas) set.ventas = dto.ventas;
     if (dto.ediciones) set.ediciones = dto.ediciones;
+    if (dto.manuales) {
+      const claves = new Set<string>();
+      for (const f of dto.manuales) {
+        const clave = claveDe(f);
+        if (claves.has(clave)) {
+          throw new BadRequestException(
+            `El comprobante ${f.puntoVenta}-${f.numero} está cargado dos veces.`,
+          );
+        }
+        claves.add(clave);
+      }
+      if (dto.manuales.length) {
+        set.manuales = dto.manuales.map((f) => ({ ...f, origen: 'manual' }));
+      } else unset.manuales = '';
+    }
     if (dto.usarArca !== undefined) set.usarArca = dto.usarArca;
     if (dto.confirmacion === null) unset.confirmacion = '';
     else if (dto.confirmacion) {

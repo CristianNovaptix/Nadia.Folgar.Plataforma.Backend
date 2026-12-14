@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { baseSchemaOptions } from '../../common/database/base-schema.options';
+import type { FacturaLeida } from './percepciones-arba-pagina.schema';
 
 export type PercepcionesArbaMesDocument = HydratedDocument<PercepcionesArbaMes>;
 
@@ -35,6 +36,13 @@ export class PercepcionesArbaMes {
   /** Correcciones a mano por comprobante (base, alícuota o "no va"), por id de la fila. */
   @Prop({ type: SchemaTypes.Mixed, default: {} })
   ediciones: Record<string, Record<string, unknown>>;
+
+  /**
+   * Comprobantes que la colaboradora cargó a mano porque no estaban en las facturas subidas
+   * (mismo formato que lo leído por la IA). Van en el lote con id `man-tipo-pv-numero`.
+   */
+  @Prop({ type: [SchemaTypes.Mixed], default: undefined })
+  manuales?: FacturaLeida[];
 
   /**
    * Sin facturas ni CSV, el mes se arma con lo sincronizado de ARCA solo si la colaboradora lo
