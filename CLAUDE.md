@@ -427,3 +427,13 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   más viejo. `PercepcionesArbaMes.confirmacion` (`{ huella, cantidad, base, percepcion, usuarioId,
   usuario, fecha }`): la colaboradora confirma el lote desde el `PUT` (quién y cuándo salen del
   token); `confirmacion: null` lo vuelve a borrador.
+- **Empezar de nuevo y borrar comprobantes (14-12-2026, pedido explícito de Cristian)**: al borrar
+  los PDF quedaban "movimientos" (el mes volvía solo a lo sincronizado de ARCA y las correcciones
+  de esas facturas quedaban colgadas). `DELETE :clienteId/:periodo?cuit&conservarAlicuotas`
+  (`vaciarMes`) borra las páginas, el CSV, las correcciones y la confirmación; las alícuotas del
+  padrón se conservan si se pide. `POST :clienteId/:periodo/comprobantes/borrar` (`{ cuit, claves }`,
+  clave = `tipo-puntoVenta-numero`) borra comprobantes leídos de todas las páginas donde estén
+  (selección del Detalle). Borrar un archivo o comprobantes también saca las `ediciones` `pdf-…` que
+  quedan sin factura. `PercepcionesArbaMes.usarArca`: queda en `false` al vaciar el mes o borrar la
+  última factura, para que el Frontend no vuelva solo a lo de ARCA (sin dato = como antes); un mes
+  con `usarArca: false` y nada guardado no aparece en el listado.

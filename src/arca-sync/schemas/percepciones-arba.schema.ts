@@ -37,6 +37,14 @@ export class PercepcionesArbaMes {
   ediciones: Record<string, Record<string, unknown>>;
 
   /**
+   * Sin facturas ni CSV, el mes se arma con lo sincronizado de ARCA solo si la colaboradora lo
+   * eligió (`true`). `false` al borrar todas las facturas o empezar de nuevo, para que no vuelva
+   * a aparecer solo lo de ARCA; sin dato (meses viejos), el Frontend decide.
+   */
+  @Prop()
+  usarArca?: boolean;
+
+  /**
    * La colaboradora revisó el mes y confirmó el lote. `huella` es el MD5 del .txt del lote
    * confirmado: si después cambia algo, el Frontend lo vuelve a mostrar como borrador.
    */

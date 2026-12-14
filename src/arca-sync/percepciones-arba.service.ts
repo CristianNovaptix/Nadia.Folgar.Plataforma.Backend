@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Cliente, ClienteDocument } from '../clientes/schemas/cliente.schema';
 import {
+  BorrarComprobantesDto,
   GuardarFacturasPaginaDto,
   GuardarMesPercepcionesArbaDto,
   LeerPaginaPercepcionesArbaDto,
@@ -20,6 +21,9 @@ import { PercepcionesArbaLectorService } from './percepciones-arba-lector.servic
 
 const PERIODO = /^\d{4}-(0[1-9]|1[0-2])$/;
 const CUIT = /^\d{11}$/;
+
+/** Mismo id que arma el Frontend para un comprobante leído de una factura (`claveComprobante`). */
+const claveDe = (f: FacturaLeida) => `${f.tipo ?? 0}-${f.puntoVenta}-${f.numero}`;
 
 /**
  * Pestaña "Percepciones ARBA" de ARCA: guarda por mes las alícuotas del padrón
@@ -47,7 +51,15 @@ export class PercepcionesArbaService {
     const filtro = { estudioId, clienteId: cliente._id, cuit };
     const [meses, paginas] = await Promise.all([
       this.mesModel
-        .find(filtro, { periodo: 1, confirmacion: 1, updatedAt: 1, ventas: 1 })
+        .find(filtro, {
+          periodo: 1,
+          confirmacion: 1,
+          updatedAt: 1,
+          ventas: 1,
+          usarArca: 1,
+          alicuotas: 1,
+          ediciones: 1,
+        })
         .lean()
         .exec(),
       this.paginaModel
@@ -89,7 +101,18 @@ export class PercepcionesArbaService {
       updatedAt: Date;
       ventas?: unknown;
       confirmacion?: unknown;
+      usarArca?: boolean;
+      alicuotas?: Record<string, number>;
+      ediciones?: Record<string, unknown>;
     }>) {
+      // Un mes vaciado ("empezar de nuevo") sin nada guardado no se lista.
+      const vacio =
+        m.usarArca === false &&
+        !m.ventas &&
+        !m.confirmacion &&
+        !Object.keys(m.alicuotas ?? {}).length &&
+        !Object.keys(m.ediciones ?? {}).length;
+      if (vacio && !porPeriodo.has(m.periodo)) continue;
       const fila: Record<string, unknown> = porPeriodo.get(m.periodo) ?? {
         periodo: m.periodo,
         archivos: 0,
@@ -101,6 +124,7 @@ export class PercepcionesArbaService {
       porPeriodo.set(m.periodo, {
         ...fila,
         csvSubido: Boolean(m.ventas),
+        usarArca: m.usarArca,
         confirmacion: m.confirmacion ?? null,
         actualizado: actualizado && actualizado > m.updatedAt ? actualizado : m.updatedAt,
       });
@@ -191,7 +215,10 @@ export class PercepcionesArbaService {
     return { imagen: pagina.imagen };
   }
 
-  /** Borra todas las páginas de un archivo subido. */
+  /**
+   * Borra todas las páginas de un archivo subido, con lo que se leyó de ellas, y las
+   * correcciones de los comprobantes que ya no están en ninguna otra página.
+   */
   async borrarArchivo(
     clienteId: string,
     periodo: string,
@@ -201,10 +228,109 @@ export class PercepcionesArbaService {
   ) {
     const cliente = await this.findCliente(clienteId, estudioId);
     this.validar(periodo, cuit);
-    const { deletedCount } = await this.paginaModel
-      .deleteMany({ estudioId, clienteId: cliente._id, cuit, periodo, archivo })
+    const filtro = { estudioId, clienteId: cliente._id, cuit, periodo };
+    const { deletedCount } = await this.paginaModel.deleteMany({ ...filtro, archivo }).exec();
+    const mes = await this.limpiarEdiciones(filtro);
+    return { borradas: deletedCount, mes };
+  }
+
+  /**
+   * Borra comprobantes leídos de las facturas (selección del Detalle). El mismo comprobante
+   * puede estar en más de una página (original y duplicado): se borra de todas.
+   */
+  async borrarComprobantes(
+    clienteId: string,
+    periodo: string,
+    dto: BorrarComprobantesDto,
+    estudioId: Types.ObjectId,
+  ) {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    this.validar(periodo, dto.cuit);
+    const filtro = { estudioId, clienteId: cliente._id, cuit: dto.cuit, periodo };
+    const claves = new Set(dto.claves);
+    const borrados = new Set<string>();
+    const tocadas: PercepcionesArbaPaginaDocument[] = [];
+    for (const pagina of await this.paginaModel.find(filtro).exec()) {
+      const quedan = (pagina.facturas ?? []).filter((f) => {
+        const clave = claveDe(f);
+        if (!claves.has(clave)) return true;
+        borrados.add(clave);
+        return false;
+      });
+      if (quedan.length === (pagina.facturas ?? []).length) continue;
+      pagina.facturas = quedan;
+      pagina.markModified('facturas');
+      tocadas.push(pagina);
+    }
+    await Promise.all(tocadas.map((p) => p.save()));
+    const mes = await this.limpiarEdiciones(filtro);
+    return { borrados: borrados.size, paginas: tocadas.map((p) => p.toObject()), mes };
+  }
+
+  /**
+   * Empezar de nuevo: borra las facturas subidas (con lo leído), el CSV, las correcciones y
+   * la confirmación del mes. Las alícuotas del padrón se pueden conservar. El mes no vuelve
+   * a armarse solo con lo sincronizado de ARCA (`usarArca: false`); si no queda nada, no
+   * aparece en el listado.
+   */
+  async vaciarMes(
+    clienteId: string,
+    periodo: string,
+    cuit: string,
+    conservarAlicuotas: boolean,
+    estudioId: Types.ObjectId,
+  ) {
+    const cliente = await this.findCliente(clienteId, estudioId);
+    this.validar(periodo, cuit);
+    const filtro = { estudioId, clienteId: cliente._id, cuit, periodo };
+    const { deletedCount } = await this.paginaModel.deleteMany(filtro).exec();
+    const mes = await this.mesModel
+      .findOneAndUpdate(
+        filtro,
+        {
+          $set: {
+            ediciones: {},
+            usarArca: false,
+            ...(conservarAlicuotas ? {} : { alicuotas: {} }),
+          },
+          $unset: { ventas: '', confirmacion: '' },
+        },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      )
       .exec();
-    return { borradas: deletedCount };
+    return { paginasBorradas: deletedCount, mes };
+  }
+
+  /**
+   * Saca las correcciones de comprobantes de facturas que ya no están en ninguna página.
+   * Si no queda ninguna factura, el mes no vuelve solo a lo sincronizado de ARCA.
+   */
+  private async limpiarEdiciones(filtro: {
+    estudioId: Types.ObjectId;
+    clienteId: Types.ObjectId;
+    cuit: string;
+    periodo: string;
+  }) {
+    const [mes, restantes] = await Promise.all([
+      this.mesModel.findOne(filtro).exec(),
+      this.paginaModel.find(filtro, { facturas: 1 }).lean().exec(),
+    ]);
+    const vigentes = new Set(
+      restantes.flatMap((p) => (p.facturas ?? []).map((f) => `pdf-${claveDe(f)}`)),
+    );
+    const unset: Record<string, ''> = {};
+    for (const id of Object.keys(mes?.ediciones ?? {})) {
+      if (id.startsWith('pdf-') && !vigentes.has(id)) unset[`ediciones.${id}`] = '';
+    }
+    const set = restantes.length || mes?.usarArca === false ? null : { usarArca: false };
+    if (!set && !Object.keys(unset).length) return mes;
+    return this.mesModel
+      .findOneAndUpdate(
+        filtro,
+        { ...(set ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      )
+      .exec();
   }
 
   private async leer(
@@ -261,6 +387,7 @@ export class PercepcionesArbaService {
     if (dto.ventas === null) unset.ventas = '';
     else if (dto.ventas) set.ventas = dto.ventas;
     if (dto.ediciones) set.ediciones = dto.ediciones;
+    if (dto.usarArca !== undefined) set.usarArca = dto.usarArca;
     if (dto.confirmacion === null) unset.confirmacion = '';
     else if (dto.confirmacion) {
       set.confirmacion = {
