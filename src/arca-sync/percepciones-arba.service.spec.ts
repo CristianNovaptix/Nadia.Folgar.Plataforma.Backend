@@ -149,6 +149,54 @@ describe('PercepcionesArbaService', () => {
     );
   });
 
+  const manual = (numero: number): any => ({
+    tipo: 1,
+    puntoVenta: 5,
+    numero,
+    fecha: '2026-11-10',
+    cuit: '30663005843',
+    nombre: 'Comprador SA',
+    neto: 1000,
+    total: 1225,
+    percepcion: 15,
+  });
+
+  it('guarda los comprobantes cargados a mano marcados como manuales; lista vacía los borra', async () => {
+    mesModel.findOneAndUpdate.mockReturnValue(exec({}));
+    await service.guardarMes(
+      String(cliente._id),
+      '2026-11',
+      { cuit: '30708952555', manuales: [manual(7)] },
+      estudioId,
+    );
+    expect(mesModel.findOneAndUpdate.mock.calls[0][1].$set.manuales).toEqual([
+      { ...manual(7), origen: 'manual' },
+    ]);
+
+    await service.guardarMes(
+      String(cliente._id),
+      '2026-11',
+      { cuit: '30708952555', manuales: [] },
+      estudioId,
+    );
+    expect(mesModel.findOneAndUpdate.mock.calls[1][1]).toEqual({
+      $set: {},
+      $unset: { manuales: '' },
+    });
+  });
+
+  it('rechaza el mismo comprobante cargado dos veces a mano', async () => {
+    await expect(
+      service.guardarMes(
+        String(cliente._id),
+        '2026-11',
+        { cuit: '30708952555', manuales: [manual(7), manual(7)] },
+        estudioId,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mesModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   const factura = (tipo: number, puntoVenta: number, numero: number): any => ({
     tipo,
     puntoVenta,
@@ -246,7 +294,7 @@ describe('PercepcionesArbaService', () => {
     );
     expect(mesModel.findOneAndUpdate.mock.calls[0][1]).toEqual({
       $set: { ediciones: {}, usarArca: false, alicuotas: {} },
-      $unset: { ventas: '', confirmacion: '' },
+      $unset: { ventas: '', confirmacion: '', manuales: '' },
     });
 
     await service.vaciarMes(String(cliente._id), '2026-11', '30708952555', true, estudioId);
@@ -273,13 +321,20 @@ describe('PercepcionesArbaService', () => {
             usarArca: false,
             alicuotas: { '30663005843': 1.5 },
           },
+          {
+            periodo: '2026-08',
+            updatedAt: new Date(),
+            usarArca: false,
+            manuales: [{ numero: 1 }],
+          },
         ]),
     });
     paginaModel.aggregate = jest.fn().mockReturnValue(exec([]));
 
     const r = await service.listarMeses(String(cliente._id), '30708952555', estudioId);
 
-    expect(r.map((m) => m.periodo)).toEqual(['2026-09']);
+    expect(r.map((m) => m.periodo)).toEqual(['2026-09', '2026-08']);
+    expect(r[1]).toMatchObject({ cargadosAMano: 1 });
   });
 
   it('guarda la página aunque la IA falle, con el error para volver a leerla', async () => {

@@ -437,3 +437,10 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   quedan sin factura. `PercepcionesArbaMes.usarArca`: queda en `false` al vaciar el mes o borrar la
   última factura, para que el Frontend no vuelva solo a lo de ARCA (sin dato = como antes); un mes
   con `usarArca: false` y nada guardado no aparece en el listado.
+- **Comprobantes cargados a mano (14-12-2026, pedido explícito de Cristian)**: la colaboradora
+  puede sumar un comprobante que no estaba en las facturas subidas. `PercepcionesArbaMes.manuales`
+  (mismo formato que `FacturaLeida`, con `origen: 'manual'`) se guarda con el `PUT` del mes mandando
+  la lista entera (`manuales: []` la borra); `FacturaManualDto` valida tipo, punto de venta, número,
+  fecha AAAA-MM-DD, CUIT de 11 dígitos e importes, y rechaza el mismo comprobante dos veces. El
+  Frontend los arma con id `man-tipo-pv-numero` (sus correcciones van en `ediciones` con ese id).
+  `vaciarMes` también los borra; el listado los cuenta en `cargadosAMano`.
