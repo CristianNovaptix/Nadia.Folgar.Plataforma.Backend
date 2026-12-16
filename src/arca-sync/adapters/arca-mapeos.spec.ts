@@ -9,6 +9,7 @@ import {
   presentacionesAceptadas,
   type PortalVencimiento,
   type SetiPresentacion,
+  cuitEnPantalla,
   cuitRepresentado,
 } from './arca-mapeos';
 
@@ -227,6 +228,17 @@ describe('arca-mapeos — cuenta corriente de autónomos/monotributistas (CCMA)'
     expect(cc.movimientos[1]).toMatchObject({ descripcion: 'Saldo', saldo: -76993.48, debe: undefined });
     expect(cc.movimientos[2]).toMatchObject({ haber: 66389.76, debe: undefined });
     expect(cc.movimientos[3]).toMatchObject({ saldo: 0 });
+  });
+});
+
+describe('cuitEnPantalla', () => {
+  it('usa el representado y, si la clave no representa a nadie, el CUIT de quien entró', () => {
+    expect(
+      cuitEnPantalla('ALONSO [CUIT 20-26725581-5] REPRESENTANDO A: FYSYM S. R. L. [CUIT 30-71769194-2]'),
+    ).toBe('30717691942');
+    expect(cuitEnPantalla('PORTAL IVA DANIEL [CUIT 24-20728553-2] Nueva declaración jurada')).toBe('24207285532');
+    expect(cuitEnPantalla('IVA SIMPLE DANIEL [24-20728553-2] Libro IVA')).toBe('24207285532');
+    expect(cuitEnPantalla('sin encabezado')).toBeNull();
   });
 });
 

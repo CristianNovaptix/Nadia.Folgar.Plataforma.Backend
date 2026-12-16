@@ -27,6 +27,7 @@ import {
   type PortalVencimiento,
   type SetiPresentacion,
   type SetiVep,
+  cuitEnPantalla,
   cuitRepresentado,
 } from './arca-mapeos';
 
@@ -200,11 +201,12 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
   async descargarLibroIva(credenciales: ArcaCredenciales, cuit: string, periodo: string): Promise<ArcaLibroIva> {
     const browser = await chromium.launch({ headless: true });
     let paso = 'entrar a ARCA';
+    let portal: Page | undefined;
     let p: Page | undefined;
     try {
       const context = await browser.newContext({ acceptDownloads: true });
       context.setDefaultTimeout(TIMEOUT_MS);
-      const portal = await context.newPage();
+      portal = await context.newPage();
       await this.login(portal, credenciales);
       paso = 'abrir el Portal IVA';
       p = await this.abrirPortalIva(context, portal);
@@ -226,10 +228,18 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     } catch (error) {
       // Los errores propios ya se entienden; los del navegador se traducen y se registran enteros.
       if (!(error instanceof Error) || !/Timeout|locator\.|page\.|net::/.test(error.message)) throw error;
-      const pantalla = await p?.innerText('body').catch(() => '');
+      const pagina = p ?? portal;
+      const pantalla = ((await pagina?.innerText('body').catch(() => '')) ?? '').replace(/\s+/g, ' ');
       this.logger.warn(
-        `Libro IVA, "${paso}": ${error.message.split('\n')[0]} | ${p?.url().split('?')[0]} | ${pantalla?.replace(/\s+/g, ' ').slice(0, 300)}`,
+        `Libro IVA, "${paso}": ${error.message.split('\n')[0]} | ${pagina?.url().split('?')[0]} | ${pantalla.slice(0, 300)}`,
       );
+      // La lista de servicios cargó (siempre está el Administrador de Relaciones) y el Portal IVA no figura.
+      if (!p && /mis servicios/i.test(pantalla) && /administrador de relaciones de clave fiscal/i.test(pantalla) && !/portal iva/i.test(pantalla)) {
+        throw new Error(
+          'Esta clave fiscal no tiene el servicio "Portal IVA" en ARCA. Hay que agregarlo en el Administrador de Relaciones, ' +
+            'o bajar el Libro IVA desde ARCA y usar "Subir Libro IVA".',
+        );
+      }
       throw new Error(`ARCA no respondió al ${paso}. Probá de nuevo en unos minutos.`);
     } finally {
       await browser.close();
@@ -241,7 +251,10 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     for (let intento = 0; ; intento += 1) {
       const p = await this.abrirServicio(context, portal, 'PORTAL IVA', /siapweb\.cloud\.afip\.gob\.ar\/iva/);
       try {
-        await p.getByText(/representando a|elegí una persona/i).first().waitFor({ state: 'attached', timeout: 25_000 });
+        await p
+          .getByText(/nueva declaración jurada|elegí una persona/i)
+          .first()
+          .waitFor({ state: 'attached', timeout: 25_000 });
         return p;
       } catch (error) {
         if (intento >= 2) throw error;
@@ -258,8 +271,12 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     // Según la clave, ARCA abre directo el inicio o primero pide elegir la persona.
     if (!p.url().includes('changeRelation')) {
       await ingresar.waitFor();
-      if (cuitRepresentado(await p.innerText('body')) === cuit) return;
-      await p.locator('a[title="cambio relación"]').first().click();
+      if (cuitEnPantalla(await p.innerText('body')) === cuit) return;
+      const cambiar = p.locator('a[title="cambio relación"]').first();
+      if (!(await cambiar.count())) {
+        throw new Error(`Esta clave fiscal no representa al CUIT ${conGuiones} en el Portal IVA de ARCA.`);
+      }
+      await cambiar.click();
       await p.waitForURL(/changeRelation/);
     }
     const persona = p.locator('a.panel', { hasText: conGuiones });
@@ -269,7 +286,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     }
     await persona.first().click();
     await ingresar.waitFor();
-    if (cuitRepresentado(await p.innerText('body')) !== cuit) {
+    if (cuitEnPantalla(await p.innerText('body')) !== cuit) {
       throw new Error(`ARCA no dejó elegir al CUIT ${conGuiones} en el Portal IVA.`);
     }
   }
@@ -304,7 +321,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
           'completá "Datos Iniciales" y tocá Continuar; después volvé a traerlo desde acá.',
       );
     }
-    if (cuitRepresentado(texto) !== cuit) throw new Error('ARCA abrió el Libro IVA de otra persona: no se toca.');
+    if (cuitEnPantalla(texto) !== cuit) throw new Error('ARCA abrió el Libro IVA de otra persona: no se toca.');
     if (!texto.includes(nombre) || !/Original - Borrador/i.test(texto)) {
       throw new Error(`El Libro IVA de ${nombre} no es un borrador original: no se toca. Usá "Subir Libro IVA".`);
     }

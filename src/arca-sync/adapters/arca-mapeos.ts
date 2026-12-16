@@ -466,6 +466,15 @@ function texto(valor: unknown): string {
   return String(valor).trim();
 }
 
+/**
+ * CUIT con el que se está trabajando en el Portal IVA. Si la clave no representa a nadie más,
+ * ARCA no muestra "Representando a": solo el nombre y el CUIT de quien entró.
+ */
+export function cuitEnPantalla(texto: string): string | null {
+  const m = /\[(?:CUIT\s*)?(\d{2})-?(\d{8})-?(\d)\]/i.exec(texto);
+  return cuitRepresentado(texto) ?? (m ? `${m[1]}${m[2]}${m[3]}` : null);
+}
+
 /** CUIT de "Representando a: NOMBRE [30-70895255-5]" (en el Portal IVA, "[CUIT 30-…]"). */
 export function cuitRepresentado(texto: string): string | null {
   const m = /representando a:?[^[]*\[(?:CUIT\s*)?(\d{2})-?(\d{8})-?(\d)\]/i.exec(texto);
