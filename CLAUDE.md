@@ -444,3 +444,12 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   más viejo. `PercepcionesArbaMes.confirmacion` (`{ huella, cantidad, base, percepcion, usuarioId,
   usuario, fecha }`): la colaboradora confirma el lote desde el `PUT` (quién y cuándo salen del
   token); `confirmacion: null` lo vuelve a borrador.
+
+## Libro IVA desde ARCA para IVA Catedral (16-12-2026)
+
+- `LibroIvaService` (`POST /iva-catedral/:clienteId/:periodo/libro-iva` empieza, `GET` consulta): el pedido
+  corre en memoria porque ARCA tarda más que los 30 s de Heroku. Devuelve los dos CSV; los lee el Frontend.
+- `ArcaPlaywrightAdapter.descargarLibroIva`: Portal IVA → persona representada → período → Libro Compras y Libro
+  Ventas → "Importar desde ARCA" (conservando lo ya incluido) → Vista previa → `#btnDescargarVistaPrevia`. Solo sobre un
+  borrador ORIGINAL ya empezado. **Nunca** tocar `#btnGenerarPresentacion` (finaliza) ni `#btnEliminarBorrador`,
+  ni contestar "Datos Iniciales" (son decisiones de la declaración).

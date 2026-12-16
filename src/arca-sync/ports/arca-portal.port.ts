@@ -166,8 +166,19 @@ export interface ArcaSincronizacionResultado {
   datosPorCuit: Record<string, ArcaDatos>;
 }
 
+/** Los dos CSV del Libro IVA Digital de un mes, tal como los baja ARCA. */
+export interface ArcaLibroIva {
+  compras: string;
+  ventas: string;
+}
+
 export interface ArcaPortalPort {
   sincronizar(credenciales: ArcaCredenciales): Promise<ArcaSincronizacionResultado>;
+  /**
+   * Portal IVA → Libro IVA del período ("AAAA-MM") → "Importar desde ARCA" en Compras y Ventas →
+   * Vista previa → exportar. Nunca finaliza ni presenta la declaración.
+   */
+  descargarLibroIva(credenciales: ArcaCredenciales, cuit: string, periodo: string): Promise<ArcaLibroIva>;
 }
 
 export const ARCA_PORTAL_PORT = Symbol('ARCA_PORTAL_PORT');

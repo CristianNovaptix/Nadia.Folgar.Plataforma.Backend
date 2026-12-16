@@ -215,6 +215,11 @@ export class ArcaSyncService {
     return alertas;
   }
 
+  /** Espera a que termine la sincronización en curso de ese cliente: dos entradas a la vez se pisan la sesión. */
+  async esperarEnCurso(clienteId: string): Promise<void> {
+    await this.enCurso.get(clienteId)?.catch(() => undefined);
+  }
+
   private sincronizar(cliente: ClienteDocument): Promise<ArcaSincronizacionDocument> {
     const id = cliente._id.toString();
     const enCurso = this.enCurso.get(id);

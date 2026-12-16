@@ -22,6 +22,7 @@ import {
   IvaCatedralMesSchema,
 } from './schemas/iva-catedral.schema';
 import { IvaCatedralService } from './iva-catedral.service';
+import { LibroIvaService } from './libro-iva.service';
 import { IvaCatedralController } from './iva-catedral.controller';
 import { PercepcionesArbaMes, PercepcionesArbaMesSchema } from './schemas/percepciones-arba.schema';
 import { PercepcionesArbaService } from './percepciones-arba.service';
@@ -51,6 +52,7 @@ import { PercepcionesArbaController } from './percepciones-arba.controller';
     ArcaSyncService,
     AlertasArcaService,
     IvaCatedralService,
+    LibroIvaService,
     PercepcionesArbaService,
     PercepcionesArbaLectorService,
     SecretCipherService,

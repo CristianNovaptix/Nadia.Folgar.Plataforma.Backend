@@ -28,6 +28,11 @@ export class GuardarFormaIvaCatedralDto {
   proveedoresExcluidos?: string[];
 }
 
+export class TraerLibroIvaDto {
+  @Matches(/^\d{11}$/)
+  cuit: string;
+}
+
 export class GuardarMesIvaCatedralDto {
   @Matches(/^\d{11}$/)
   cuit: string;
