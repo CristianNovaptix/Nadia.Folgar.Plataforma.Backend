@@ -1,5 +1,7 @@
 import './playwright-env';
 import { Injectable, Logger } from '@nestjs/common';
+import { readFile } from 'node:fs/promises';
+import * as JSZip from 'jszip';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
 import {
   ARCA_DATOS_VACIOS,
@@ -8,6 +10,7 @@ import {
   ArcaContribuyente,
   ArcaCredenciales,
   ArcaDatos,
+  ArcaLibroIva,
   ArcaPortalPort,
   ArcaSincronizacionResultado,
 } from '../ports/arca-portal.port';
@@ -31,7 +34,10 @@ const LOGIN_URL = 'https://auth.afip.gob.ar/contribuyente_/login.xhtml';
 const PORTAL = 'https://portalcf.cloud.afip.gob.ar/portal';
 const SETI = 'https://seti.afip.gob.ar/setiweb';
 const MCMP = 'https://fes.afip.gob.ar/mcmp/jsp';
+const LIVA = 'https://liva.afip.gob.ar/liva/jsp';
 const TIMEOUT_MS = 60_000;
+/** Cuánto se espera a que ARCA termine de importar las compras o las ventas al Libro IVA. */
+const IMPORTACION_MS = 180_000;
 /** Desde qué período se pide el cálculo de deuda de la cuenta corriente (CCMA). */
 const CCMA_DESDE = '01/2004';
 const ORDEN_PRESENTACIONES = encodeURIComponent('{"valor":"FECHA_PRESENTACION","tipo":"desc"}');
@@ -181,6 +187,158 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
       return { contribuyentes, datosPorCuit };
     } finally {
       await browser.close();
+    }
+  }
+
+  /**
+   * Portal IVA → período → Registración y declaración → Libro Compras y Libro Ventas →
+   * "Importar desde ARCA" (conservando lo ya incluido) → Vista previa → exportar. Es el recorrido que hacía
+   * el estudio a mano. Solo trabaja sobre un borrador ORIGINAL ya empezado: no contesta los
+   * "Datos Iniciales", no abre rectificativas y nunca toca `#btnGenerarPresentacion`
+   * (finalizar) ni `#btnEliminarBorrador`.
+   */
+  async descargarLibroIva(credenciales: ArcaCredenciales, cuit: string, periodo: string): Promise<ArcaLibroIva> {
+    const browser = await chromium.launch({ headless: true });
+    let paso = 'entrar a ARCA';
+    let p: Page | undefined;
+    try {
+      const context = await browser.newContext({ acceptDownloads: true });
+      context.setDefaultTimeout(TIMEOUT_MS);
+      const portal = await context.newPage();
+      await this.login(portal, credenciales);
+      paso = 'abrir el Portal IVA';
+      p = await this.abrirPortalIva(context, portal);
+      paso = 'elegir a quién representa';
+      await this.elegirRepresentadoIva(p, cuit);
+      paso = 'abrir el Libro IVA del mes';
+      await this.entrarAlLibroIva(p, cuit, periodo);
+      for (const libro of ['Compras', 'Ventas'] as const) {
+        paso = `importar las ${libro.toLowerCase()}`;
+        await this.importarDesdeArca(p, libro);
+        await p.goto(`${LIVA}/menuPresentacion.do`, { waitUntil: 'domcontentloaded' });
+      }
+      paso = 'bajar el Libro IVA';
+      await p.click('#btnVistaPrevia');
+      const exportar = p.locator('#btnDescargarVistaPrevia');
+      await exportar.waitFor({ timeout: IMPORTACION_MS });
+      const [descarga] = await Promise.all([p.waitForEvent('download'), exportar.click()]);
+      return await leerZipLibroIva(await readFile(await descarga.path()));
+    } catch (error) {
+      // Los errores propios ya se entienden; los del navegador se traducen y se registran enteros.
+      if (!(error instanceof Error) || !/Timeout|locator\.|page\.|net::/.test(error.message)) throw error;
+      const pantalla = await p?.innerText('body').catch(() => '');
+      this.logger.warn(
+        `Libro IVA, "${paso}": ${error.message.split('\n')[0]} | ${p?.url().split('?')[0]} | ${pantalla?.replace(/\s+/g, ' ').slice(0, 300)}`,
+      );
+      throw new Error(`ARCA no respondió al ${paso}. Probá de nuevo en unos minutos.`);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  /** Con otra sesión abierta del mismo CUIT, el Portal IVA a veces queda en blanco: se reabre. */
+  private async abrirPortalIva(context: BrowserContext, portal: Page): Promise<Page> {
+    for (let intento = 0; ; intento += 1) {
+      const p = await this.abrirServicio(context, portal, 'PORTAL IVA', /siapweb\.cloud\.afip\.gob\.ar\/iva/);
+      try {
+        await p.getByText(/representando a|elegí una persona/i).first().waitFor({ state: 'attached', timeout: 25_000 });
+        return p;
+      } catch (error) {
+        if (intento >= 2) throw error;
+        await p.close();
+        await portal.waitForTimeout(5000);
+      }
+    }
+  }
+
+  /** Portal IVA trabaja sobre una persona por vez ("Representando a: … [CUIT 20-…]"). */
+  private async elegirRepresentadoIva(p: Page, cuit: string): Promise<void> {
+    const conGuiones = `${cuit.slice(0, 2)}-${cuit.slice(2, 10)}-${cuit.slice(10)}`;
+    const ingresar = p.locator('button', { hasText: /^\s*ingresar\s*$/i }).first();
+    // Según la clave, ARCA abre directo el inicio o primero pide elegir la persona.
+    if (!p.url().includes('changeRelation')) {
+      await ingresar.waitFor();
+      if (cuitRepresentado(await p.innerText('body')) === cuit) return;
+      await p.locator('a[title="cambio relación"]').first().click();
+      await p.waitForURL(/changeRelation/);
+    }
+    const persona = p.locator('a.panel', { hasText: conGuiones });
+    await p.waitForTimeout(3000);
+    if (!(await persona.count())) {
+      throw new Error(`Esta clave fiscal no representa al CUIT ${conGuiones} en el Portal IVA de ARCA.`);
+    }
+    await persona.first().click();
+    await ingresar.waitFor();
+    if (cuitRepresentado(await p.innerText('body')) !== cuit) {
+      throw new Error(`ARCA no dejó elegir al CUIT ${conGuiones} en el Portal IVA.`);
+    }
+  }
+
+  /** Desde el inicio del Portal IVA hasta el menú del Libro IVA del período. */
+  private async entrarAlLibroIva(p: Page, cuit: string, periodo: string): Promise<void> {
+    const [anio, mes] = periodo.split('-');
+    const nombre = `${mes}/${anio}`;
+    // Primera tarjeta: "Nueva declaración jurada" (la segunda es "presentadas → Consultar").
+    await p.locator('button', { hasText: /^\s*ingresar\s*$/i }).first().click();
+    const selector = p.locator('select#periodo');
+    await selector.waitFor();
+    const opciones = await selector.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    if (!opciones.includes(`${anio}${mes}`)) {
+      throw new Error(
+        `ARCA no ofrece ${nombre} para declarar: puede que ya esté presentado. ` +
+          'Bajá el Libro IVA desde ARCA y usá "Subir Libro IVA".',
+      );
+    }
+    await selector.selectOption(`${anio}${mes}`);
+    await p.locator('button', { hasText: /^\s*continuar\s*$/i }).click();
+    // "Registración y declaración" es la tarjeta de arriba; la otra es de retenciones.
+    await p.getByText('Registración y declaración').waitFor();
+    await Promise.all([
+      p.waitForURL(/liva\.afip\.gob\.ar.*(menuPresentacion|DatosIniciales)/i, { waitUntil: 'domcontentloaded' }),
+      p.locator('button.btn-success', { hasText: /^\s*ingresar\s*$/i }).first().click(),
+    ]);
+    const texto = (await p.innerText('body')).replace(/\s+/g, ' ');
+    if (/DatosIniciales/i.test(p.url())) {
+      throw new Error(
+        `El Libro IVA de ${nombre} todavía no está empezado en ARCA. Entrá una vez al Portal IVA, ` +
+          'completá "Datos Iniciales" y tocá Continuar; después volvé a traerlo desde acá.',
+      );
+    }
+    if (cuitRepresentado(texto) !== cuit) throw new Error('ARCA abrió el Libro IVA de otra persona: no se toca.');
+    if (!texto.includes(nombre) || !/Original - Borrador/i.test(texto)) {
+      throw new Error(`El Libro IVA de ${nombre} no es un borrador original: no se toca. Usá "Subir Libro IVA".`);
+    }
+  }
+
+  /** Libro Compras y Libro Ventas son la misma pantalla, con los mismos botones. */
+  private async importarDesdeArca(p: Page, libro: 'Compras' | 'Ventas'): Promise<void> {
+    const nombre = libro.toLowerCase();
+    await p.click(`#btnLibro${libro}`);
+    await p.waitForURL(new RegExp(`ver${libro}\\.do`), { waitUntil: 'load' });
+    await p.click('#btnDropdownImportar');
+    await p.click('#lnkImportarAFIP');
+    const modo = p.locator('#modoImportacionAFIP');
+    await modo.waitFor({ state: 'attached' });
+    // 1 = "Conservar el comprobante previamente incluído": nunca pisa lo que cargó el estudio.
+    if ((await modo.inputValue()) !== '1') throw new Error('ARCA cambió la ventana de "Importar desde ARCA".');
+    // Se espera la lista de tareas pedida DESPUÉS de importar: antes, la primera fila es la de otro día.
+    const importada = p.waitForResponse((r) => r.url().includes('importarAFIP.do'));
+    await p.locator('#btnImportarAFIPImportar').click();
+    if (!(await importada).ok()) throw new Error(`ARCA no aceptó la importación de ${nombre}.`);
+    await p.waitForResponse((r) => r.url().includes('f=listaTareas'));
+    // La tarea nueva queda primera en el historial, que se refresca solo. Columnas: creación, tipo, ejecución, estado y una vacía.
+    const estado = p.locator('#tablaTareas tbody tr').first().locator('td').nth(3);
+    await p.locator('#modalTareas').waitFor();
+    const limite = Date.now() + IMPORTACION_MS;
+    for (;;) {
+      await p.waitForTimeout(3000);
+      const texto = (await estado.innerText()).trim();
+      if (/^procesada/i.test(texto)) return;
+      if (texto && !/^(procesando|pendiente|en proceso)/i.test(texto)) {
+        throw new Error(`ARCA no pudo importar las ${nombre}: ${texto.split('\n')[0]}`);
+      }
+      if (Date.now() > limite) throw new Error(`ARCA tardó demasiado en importar las ${nombre}.`);
+      await p.locator('#modalTareas button', { hasText: /actualizar/i }).click();
     }
   }
 
@@ -513,6 +671,17 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     const texto = el ? (await el.innerText()).trim() : '';
     return texto || 'sin detalle';
   }
+}
+
+/** El .zip que baja ARCA trae los dos CSV en ANSI (Windows), no en UTF-8. */
+export async function leerZipLibroIva(zip: Buffer): Promise<ArcaLibroIva> {
+  const archivos = await JSZip.loadAsync(zip);
+  const leer = async (nombre: string) => {
+    const archivo = archivos.file(nombre);
+    if (!archivo) throw new Error(`El Libro IVA que bajó ARCA no trae ${nombre}.`);
+    return new TextDecoder('windows-1252').decode(await archivo.async('uint8array'));
+  };
+  return { compras: await leer('comprobantes_compras.csv'), ventas: await leer('comprobantes_ventas.csv') };
 }
 
 interface SetiRespuesta<T> {

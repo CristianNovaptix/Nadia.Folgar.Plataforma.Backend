@@ -45,6 +45,7 @@
     "dotenv": "^16.4.7",
     "exceljs": "^4.4.0",
     "ioredis": "^6.0.0",
+    "jszip": "^3.10.2",
     "mammoth": "^1.12.1",
     "mongoose": "^8.9.3",
     "nestjs-pino": "^4.3.1",
