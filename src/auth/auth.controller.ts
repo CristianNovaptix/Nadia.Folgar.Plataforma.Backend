@@ -13,6 +13,8 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
+import { VerComoService } from './ver-como.service';
+import { VerComoDto } from './dto/ver-como.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -29,6 +31,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
+    private readonly verComoService: VerComoService,
   ) {}
 
   // Límite propio, más estricto que el global de la API (ver `THROTTLE_LIMIT`
@@ -91,6 +94,14 @@ export class AuthController {
     return user;
   }
 
+  /** "Cambiar de rol": token de solo lectura para ver la plataforma como otra persona. */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('ver-como')
+  verComo(@CurrentUser() user: AuthenticatedUser, @Body() dto: VerComoDto) {
+    return this.verComoService.entrar(user, dto);
+  }
+
   // ── "Mi perfil" (autogestión) ────────────────────────────────────────────
   // Sin permiso adicional más allá de estar autenticado: cada usuario gestiona
   // solo su propio registro (`user.userId` sale del token, nunca de un param).
@@ -99,6 +110,21 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Get('me/profile')
   async getProfile(@CurrentUser() user: AuthenticatedUser) {
+    // Mirando como alguien que todavía no tiene usuario o email: no hay perfil que leer.
+    if (user.viendoComo?.sinAcceso) {
+      return {
+        userId: user.userId,
+        email: user.email,
+        nombre: user.viendoComo.nombre,
+        fechaNacimiento: null,
+        pais: null,
+        provincia: null,
+        ciudad: null,
+        telefono: null,
+        genero: null,
+        avatarDataUrl: null,
+      };
+    }
     const doc = await this.usersService.findOne(user.userId);
     return this.usersService.toProfileResponse(doc);
   }

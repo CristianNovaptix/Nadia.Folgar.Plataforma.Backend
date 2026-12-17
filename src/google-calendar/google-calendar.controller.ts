@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
@@ -34,6 +35,10 @@ export class GoogleCalendarController {
   @UseGuards(JwtAuthGuard)
   @Get('estado')
   estado(@CurrentUser() user: AuthenticatedUser) {
+    // El Google Calendar es personal: mirando como otra persona no se muestra.
+    if (user.viendoComo) {
+      return { configurado: false, conectado: false, push: false, requiereReconexion: false };
+    }
     return this.googleCalendar.estado(user.userId);
   }
 
@@ -42,6 +47,9 @@ export class GoogleCalendarController {
   @UseGuards(JwtAuthGuard)
   @Get('conectar')
   conectar(@CurrentUser() user: AuthenticatedUser) {
+    if (user.viendoComo) {
+      throw new ForbiddenException('Estás viendo como otra persona: es solo para mirar');
+    }
     return { url: this.googleCalendar.urlConexion(user.userId, user.estudioId) };
   }
 
@@ -68,6 +76,7 @@ export class GoogleCalendarController {
     @Query('desde') desde?: string,
     @Query('hasta') hasta?: string,
   ) {
+    if (user.viendoComo) return [];
     const inicio = new Date(desde ?? '');
     const fin = new Date(hasta ?? '');
     if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime()) || fin <= inicio) {

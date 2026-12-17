@@ -17,4 +17,16 @@ export interface AuthenticatedUser {
    * una propia (`RequireAuth`). Se limpia en `UsersService.changeOwnPassword`.
    */
   debeCambiarPassword: boolean;
+  /**
+   * Presente cuando la Contadora está mirando como otra persona ("Cambiar de
+   * rol"): el resto de los datos son los de esa persona y `JwtAuthGuard` solo
+   * deja consultar, nunca modificar.
+   */
+  viendoComo?: {
+    adminId: string;
+    tipo: 'colaboradora' | 'cliente';
+    nombre: string;
+    /** La persona todavía no puede entrar a la plataforma. */
+    sinAcceso: boolean;
+  };
 }
