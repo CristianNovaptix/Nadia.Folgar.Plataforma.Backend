@@ -453,3 +453,11 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   Ventas → "Importar desde ARCA" (conservando lo ya incluido) → Vista previa → `#btnDescargarVistaPrevia`. Solo sobre un
   borrador ORIGINAL ya empezado. **Nunca** tocar `#btnGenerarPresentacion` (finaliza) ni `#btnEliminarBorrador`,
   ni contestar "Datos Iniciales" (son decisiones de la declaración).
+
+## Cambiar de rol: ver como colaboradora o cliente (17-12-2026)
+
+- `POST /auth/ver-como` (`VerComoService`, solo rol `admin`): emite el token de una colaboradora o un
+  cliente del mismo estudio con `viendoComo` adentro, 1 hora y sin refresh. Con esa marca `JwtAuthGuard`
+  rechaza todo lo que no sea GET. Todo controlador nuevo tiene que usar ese guard, y un GET no debe modificar datos.
+- Cada entrada queda en la colección de `RegistroVerComo` (quién, como quién y cuándo).
+- Google Calendar e historial del asistente responden vacío en ese modo (son personales).

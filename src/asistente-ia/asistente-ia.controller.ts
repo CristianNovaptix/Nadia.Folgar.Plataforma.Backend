@@ -21,6 +21,8 @@ export class AsistenteIaController {
   @Get('historial')
   @Permissions(PERMISSIONS.ASISTENTE_IA_USO)
   historial(@CurrentUser() user: AuthenticatedUser) {
+    // La conversación es personal: mirando como otra persona no se muestra.
+    if (user.viendoComo) return [];
     return this.asistenteIaService.findHistorial(
       new Types.ObjectId(user.userId),
       new Types.ObjectId(user.estudioId),
