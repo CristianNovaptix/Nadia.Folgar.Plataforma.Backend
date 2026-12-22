@@ -219,19 +219,42 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
         await this.importarDesdeArca(p, libro);
         await p.goto(`${LIVA}/menuPresentacion.do`, { waitUntil: 'domcontentloaded' });
       }
-      paso = 'bajar el Libro IVA';
-      await p.click('#btnVistaPrevia');
-      const exportar = p.locator('#btnDescargarVistaPrevia');
-      await exportar.waitFor({ timeout: IMPORTACION_MS });
-      const [descarga] = await Promise.all([p.waitForEvent('download'), exportar.click()]);
-      return await leerZipLibroIva(await readFile(await descarga.path()));
+      // La vista previa a veces no termina de armarse (visto en producción, 22-12-2026): se intenta dos veces.
+      for (let intento = 0; ; intento += 1) {
+        try {
+          paso = 'abrir la vista previa del Libro IVA';
+          await p.click('#btnVistaPrevia');
+          const exportar = p.locator('#btnDescargarVistaPrevia');
+          await exportar.waitFor({ timeout: IMPORTACION_MS });
+          paso = 'bajar el archivo del Libro IVA';
+          const [descarga] = await Promise.all([
+            p.waitForEvent('download', { timeout: IMPORTACION_MS }),
+            exportar.click(),
+          ]);
+          return await leerZipLibroIva(await readFile(await descarga.path()));
+        } catch (error) {
+          if (intento >= 1 || !(error instanceof Error) || !/Timeout/.test(error.message)) throw error;
+          this.logger.warn(`Libro IVA, "${paso}": ${error.message.split('\n')[0]} — se reintenta`);
+          await p.goto(`${LIVA}/menuPresentacion.do`, { waitUntil: 'domcontentloaded' });
+        }
+      }
     } catch (error) {
       // Los errores propios ya se entienden; los del navegador se traducen y se registran enteros.
       if (!(error instanceof Error) || !/Timeout|locator\.|page\.|net::/.test(error.message)) throw error;
       const pagina = p ?? portal;
       const pantalla = ((await pagina?.innerText('body').catch(() => '')) ?? '').replace(/\s+/g, ' ');
+      // Lo que ARCA dejó a la vista (una ventana o un cartel): suele decir por qué no siguió.
+      const carteles = (await pagina
+        ?.locator('.modal:visible, .alert:visible, [role="alert"]:visible, [role="dialog"]:visible')
+        .allInnerTexts()
+        .catch(() => [] as string[])) ?? [];
+      const cartel = carteles
+        .map((t) => t.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 300);
       this.logger.warn(
-        `Libro IVA, "${paso}": ${error.message.split('\n')[0]} | ${pagina?.url().split('?')[0]} | ${pantalla.slice(0, 300)}`,
+        `Libro IVA, "${paso}": ${error.message.split('\n')[0]} | ${pagina?.url().split('?')[0]} | ${cartel || pantalla.slice(0, 300)}`,
       );
       // La lista de servicios cargó (siempre está el Administrador de Relaciones) y el Portal IVA no figura.
       if (!p && /mis servicios/i.test(pantalla) && /administrador de relaciones de clave fiscal/i.test(pantalla) && !/portal iva/i.test(pantalla)) {
@@ -239,6 +262,13 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
           'Esta clave fiscal no tiene el servicio "Portal IVA" en ARCA. Hay que agregarlo en el Administrador de Relaciones, ' +
             'o bajar el Libro IVA desde ARCA y usar "Subir Libro IVA".',
         );
+      }
+      if (cartel) throw new Error(`ARCA no dejó ${paso}. En la pantalla de ARCA dice: "${cartel}"`);
+      if (/closed|crash/i.test(error.message)) {
+        throw new Error(`Se cerró el navegador del servidor al ${paso}. Probá de nuevo en unos minutos.`);
+      }
+      if (/Timeout/.test(error.message)) {
+        throw new Error(`ARCA tardó demasiado al ${paso}. Probá de nuevo en unos minutos.`);
       }
       throw new Error(`ARCA no respondió al ${paso}. Probá de nuevo en unos minutos.`);
     } finally {
