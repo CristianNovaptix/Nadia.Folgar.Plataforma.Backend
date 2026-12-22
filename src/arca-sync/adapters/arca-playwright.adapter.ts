@@ -268,7 +268,11 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
         throw new Error(`Se cerró el navegador del servidor al ${paso}. Probá de nuevo en unos minutos.`);
       }
       if (/Timeout/.test(error.message)) {
-        throw new Error(`ARCA tardó demasiado al ${paso}. Probá de nuevo en unos minutos.`);
+        // Sin acceso a los registros del servidor, lo que ARCA tenía en pantalla es la única pista.
+        const seLee = pantalla.trim()
+          ? ` En ARCA se leía: "${pantalla.trim().slice(0, 260)}" (${pagina?.url().split('?')[0].split('/').slice(-1)[0]})`
+          : ' ARCA tenía la pantalla en blanco.';
+        throw new Error(`ARCA tardó demasiado al ${paso}. Probá de nuevo en unos minutos.${seLee}`);
       }
       throw new Error(`ARCA no respondió al ${paso}. Probá de nuevo en unos minutos.`);
     } finally {
