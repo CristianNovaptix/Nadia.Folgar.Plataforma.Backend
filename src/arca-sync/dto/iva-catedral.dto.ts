@@ -52,4 +52,9 @@ export class GuardarMesIvaCatedralDto {
   @IsObject({ each: true })
   @Type(() => Object)
   ventas?: Record<string, unknown>[];
+
+  /** Fecha de presentación en ARCA, vacío = borrador, null = se borra (el Libro IVA se subió a mano). */
+  @IsOptional()
+  @Matches(/^(\d{2}\/\d{2}\/\d{4}|sin fecha)?$/)
+  presentado?: string | null;
 }

@@ -52,10 +52,11 @@ export class IvaCatedralService {
     const cambios: Partial<IvaCatedralMes> = {};
     if (dto.compras) cambios.compras = dto.compras;
     if (dto.ventas) cambios.ventas = dto.ventas;
+    if (typeof dto.presentado === 'string') cambios.presentado = dto.presentado;
     return this.mesModel
       .findOneAndUpdate(
         { estudioId, clienteId: cliente._id, cuit: dto.cuit, periodo },
-        { $set: cambios },
+        dto.presentado === null ? { $set: cambios, $unset: { presentado: '' } } : { $set: cambios },
         { new: true, upsert: true },
       )
       .exec();
