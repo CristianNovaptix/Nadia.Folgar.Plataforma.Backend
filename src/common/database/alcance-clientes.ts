@@ -18,7 +18,10 @@ export const alcanceClientesContext = new AsyncLocalStorage<{
 /** Modelos con `clienteId` que no se filtran: tienen su propia regla de quién los ve. */
 const SIN_FILTRO = ['User', 'Reunion'];
 
-/** Modelos donde lo que no tiene cliente NO lo ve el colaborador (pedido explícito, 22-12-2026). */
+/**
+ * Modelos donde lo que no tiene cliente NO lo ve el colaborador (pedido explícito, 22-12-2026),
+ * salvo que esté asignado a él: sus pendientes propios y los recordatorios que le tocan (23-12-2026).
+ */
 const SOLO_CON_CLIENTE = ['TareaPresentacion'];
 
 /** Corre `fn` sin el filtro (ej. controlar que un CUIT no esté repetido en todo el estudio). */
@@ -47,7 +50,14 @@ function condicion(modelName: string, tieneCliente: boolean): Record<string, unk
   if (modelName === 'Cliente') return { _id: { $in: alcance.clienteIds } };
   if (!tieneCliente || SIN_FILTRO.includes(modelName)) return null;
   // Las tarjetas del tablero sin cliente (tareas del estudio) las ve solo la Contadora.
-  if (SOLO_CON_CLIENTE.includes(modelName)) return { clienteId: { $in: alcance.clienteIds } };
+  if (SOLO_CON_CLIENTE.includes(modelName)) {
+    return {
+      $or: [
+        { clienteId: { $in: alcance.clienteIds } },
+        { clienteId: null, asignados: new Types.ObjectId(alcance.userId) },
+      ],
+    };
+  }
   // Lo demás que no es de ningún cliente (comunicados generales) lo ve todo el equipo.
   return { $or: [{ clienteId: { $in: alcance.clienteIds } }, { clienteId: null }] };
 }
