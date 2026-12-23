@@ -92,6 +92,40 @@ describe('ArcaSyncService', () => {
     expect(resumen.ultimoError).toBe('ARCA no aceptó la clave fiscal');
   });
 
+  it.each([
+    ['ARCA no aceptó la clave fiscal: Clave o usuario incorrecto', true],
+    ['ARCA rechazó el CUIT: Número de CUIL/CUIT incorrecto', true],
+    // Sin detalle puede ser que ARCA tardó en abrir el portal: no se da la clave por mala.
+    ['ARCA no aceptó la clave fiscal: sin detalle', false],
+    ['ARCA pidió un captcha; no se puede entrar automáticamente en este momento', false],
+    ['page.goto: Timeout 30000ms exceeded', false],
+  ])('con el error "%s" avisa claveRechazada=%s', async (mensaje, esperado) => {
+    arcaPortal.sincronizar.mockRejectedValue(new Error(mensaje));
+
+    const resumen = await service.sincronizarCliente(cliente._id.toString(), estudioId);
+
+    expect(resumen.claveRechazada).toBe(esperado);
+  });
+
+  it('si la ficha se corrigió después del intento fallido, deja de contar como rechazada', async () => {
+    const error = {
+      estado: ArcaSincronizacionEstado.ERROR,
+      ultimoError: 'ARCA no aceptó la clave fiscal: Clave o usuario incorrecto',
+      ultimoIntento: new Date('2026-12-23T16:00:00Z'),
+    };
+    sincronizacionModel.findOne.mockReturnValue(exec(error));
+
+    clienteModel.findOne.mockReturnValue(
+      exec({ ...cliente, updatedAt: new Date('2026-12-23T15:00:00Z') }),
+    );
+    expect((await service.findOne(cliente._id.toString(), estudioId)).claveRechazada).toBe(true);
+
+    clienteModel.findOne.mockReturnValue(
+      exec({ ...cliente, updatedAt: new Date('2026-12-23T16:30:00Z') }),
+    );
+    expect((await service.findOne(cliente._id.toString(), estudioId)).claveRechazada).toBe(false);
+  });
+
   it('sin sincronización previa, figura solo el propio cliente y sin datos', async () => {
     sincronizacionModel.findOne.mockReturnValue(exec(null));
 

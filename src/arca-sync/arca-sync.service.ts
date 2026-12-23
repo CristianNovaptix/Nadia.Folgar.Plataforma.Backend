@@ -26,6 +26,11 @@ export interface ClienteArcaResumen {
   ultimaSincronizacion?: Date;
   ultimoIntento?: Date;
   ultimoError?: string;
+  /**
+   * ARCA no dejó entrar con el usuario y la clave cargados en la ficha: no tiene sentido
+   * reintentar hasta que se corrijan (la pantalla lo avisa y lleva a la ficha).
+   */
+  claveRechazada: boolean;
   /** El propio cliente primero y después las personas que representa en ARCA. */
   contribuyentes: ArcaContribuyente[];
   datosPorCuit: Record<string, ArcaDatos>;
@@ -44,6 +49,17 @@ export interface AlertaSincronizacionArca {
   motivo: 'sin_clave' | 'clave_rechazada' | 'sin_relacion' | 'sin_comprobantes';
   detalle: string;
   ultimoIntento?: Date;
+}
+
+/**
+ * El último error es del ingreso a ARCA (CUIT o clave fiscal rechazados) y ARCA dijo por
+ * qué. Sin detalle puede ser que ARCA tardó en abrir el portal: eso no cuenta como rechazo.
+ */
+export function esClaveRechazada(ultimoError?: string): boolean {
+  return (
+    /^ARCA (rechazó el CUIT|no aceptó la clave fiscal): /.test(ultimoError ?? '') &&
+    !/: sin detalle$/.test(ultimoError ?? '')
+  );
 }
 
 /**
@@ -315,6 +331,7 @@ export class ArcaSyncService {
     sync?: ArcaSincronizacionDocument,
   ): ClienteArcaResumen {
     const cuitPropio = (cliente.credencialesArca?.usuario ?? cliente.cuit ?? '').replace(/\D/g, '');
+    const fichaEditada = (cliente as { updatedAt?: Date }).updatedAt;
     return {
       clienteId: cliente._id.toString(),
       nombre: cliente.nombre,
@@ -329,6 +346,12 @@ export class ArcaSyncService {
       ultimaSincronizacion: sync?.ultimaSincronizacion,
       ultimoIntento: sync?.ultimoIntento,
       ultimoError: sync?.ultimoError,
+      // Si la ficha se tocó después del intento fallido, puede que ya esté corregida: deja de
+      // contar como rechazada y la pantalla vuelve a intentar sola al abrir el cliente.
+      claveRechazada:
+        sync?.estado === ArcaSincronizacionEstado.ERROR &&
+        esClaveRechazada(sync.ultimoError) &&
+        !(fichaEditada && sync.ultimoIntento && fichaEditada > sync.ultimoIntento),
       contribuyentes: sync?.contribuyentes?.length
         ? sync.contribuyentes
         : [{ cuit: cuitPropio, nombre: cliente.nombre }],
