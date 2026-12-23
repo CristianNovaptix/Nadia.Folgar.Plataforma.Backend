@@ -18,6 +18,8 @@ import { AlertaArcaEstado, AlertaArcaEstadoSchema } from './schemas/alerta-arca-
 import {
   IvaCatedralForma,
   IvaCatedralFormaSchema,
+  IvaCatedralLibro,
+  IvaCatedralLibroSchema,
   IvaCatedralMes,
   IvaCatedralMesSchema,
 } from './schemas/iva-catedral.schema';
@@ -42,6 +44,7 @@ import { PercepcionesArbaController } from './percepciones-arba.controller';
       { name: AlertaArcaEstado.name, schema: AlertaArcaEstadoSchema },
       { name: IvaCatedralForma.name, schema: IvaCatedralFormaSchema },
       { name: IvaCatedralMes.name, schema: IvaCatedralMesSchema },
+      { name: IvaCatedralLibro.name, schema: IvaCatedralLibroSchema },
       { name: PercepcionesArbaMes.name, schema: PercepcionesArbaMesSchema },
       { name: PercepcionesArbaPagina.name, schema: PercepcionesArbaPaginaSchema },
     ]),

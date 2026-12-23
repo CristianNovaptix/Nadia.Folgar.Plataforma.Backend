@@ -120,7 +120,9 @@ describe('ArcaSyncService', () => {
       const rechazada = con('Rechazada', '20-33333333-4', '20333333334');
       const sinRelacion = con('Sin relación', '30-44444444-5', '20314485468');
       const sinMcmp = con('Sin Mis Comprobantes', '20-55555555-6', '20555555556');
-      clienteModel.find.mockReturnValue(listar([ok, representado, sinClave, rechazada, sinRelacion, sinMcmp]));
+      clienteModel.find.mockReturnValue(
+        listar([ok, representado, sinClave, rechazada, sinRelacion, sinMcmp]),
+      );
       sincronizacionModel.aggregate.mockReturnValue(
         exec([
           {
@@ -131,7 +133,12 @@ describe('ArcaSyncService', () => {
               { k: '30708952555', comprobantes: true },
             ],
           },
-          { clienteId: rechazada._id, estado: ArcaSincronizacionEstado.ERROR, ultimoError: 'Clave incorrecta', porCuit: [] },
+          {
+            clienteId: rechazada._id,
+            estado: ArcaSincronizacionEstado.ERROR,
+            ultimoError: 'Clave incorrecta',
+            porCuit: [],
+          },
           {
             clienteId: sinRelacion._id,
             estado: ArcaSincronizacionEstado.OK,
@@ -140,7 +147,9 @@ describe('ArcaSyncService', () => {
           {
             clienteId: sinMcmp._id,
             estado: ArcaSincronizacionEstado.OK,
-            porCuit: [{ k: '20555555556', comprobantes: false, nota: 'ARCA no ofrece "Mis Comprobantes"' }],
+            porCuit: [
+              { k: '20555555556', comprobantes: false, nota: 'ARCA no ofrece "Mis Comprobantes"' },
+            ],
           },
         ]),
       );

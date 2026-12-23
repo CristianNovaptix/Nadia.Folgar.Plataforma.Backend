@@ -6,6 +6,8 @@ import { GuardarFormaIvaCatedralDto, GuardarMesIvaCatedralDto } from './dto/iva-
 import {
   IvaCatedralForma,
   IvaCatedralFormaDocument,
+  IvaCatedralLibro,
+  IvaCatedralLibroDocument,
   IvaCatedralMes,
   IvaCatedralMesDocument,
 } from './schemas/iva-catedral.schema';
@@ -21,21 +23,38 @@ const PERIODO = /^\d{4}-(0[1-9]|1[0-2])$/;
 export class IvaCatedralService {
   constructor(
     @InjectModel(Cliente.name) private readonly clienteModel: Model<ClienteDocument>,
-    @InjectModel(IvaCatedralForma.name) private readonly formaModel: Model<IvaCatedralFormaDocument>,
+    @InjectModel(IvaCatedralForma.name)
+    private readonly formaModel: Model<IvaCatedralFormaDocument>,
     @InjectModel(IvaCatedralMes.name) private readonly mesModel: Model<IvaCatedralMesDocument>,
+    @InjectModel(IvaCatedralLibro.name)
+    private readonly libroModel: Model<IvaCatedralLibroDocument>,
   ) {}
 
-  async findMes(clienteId: string, periodo: string, cuit: string | undefined, estudioId: Types.ObjectId) {
+  async findMes(
+    clienteId: string,
+    periodo: string,
+    cuit: string | undefined,
+    estudioId: Types.ObjectId,
+  ) {
     const cliente = await this.findCliente(clienteId, estudioId);
     this.validarPeriodo(periodo);
-    const [forma, mes] = await Promise.all([
+    const filtro = { estudioId, clienteId: cliente._id, cuit, periodo };
+    const [forma, mes, libro] = await Promise.all([
       this.formaModel.findOne({ estudioId, clienteId: cliente._id }).exec(),
-      cuit ? this.mesModel.findOne({ estudioId, clienteId: cliente._id, cuit, periodo }).exec() : null,
+      cuit ? this.mesModel.findOne(filtro).exec() : null,
+      // El Libro IVA que ARCA entregó la última vez (de noche o desde la pantalla).
+      cuit
+        ? this.libroModel.findOne(filtro).select('compras ventas presentado traidoEn').lean().exec()
+        : null,
     ]);
-    return { forma, mes };
+    return { forma, mes, libro };
   }
 
-  async guardarForma(clienteId: string, dto: GuardarFormaIvaCatedralDto, estudioId: Types.ObjectId) {
+  async guardarForma(
+    clienteId: string,
+    dto: GuardarFormaIvaCatedralDto,
+    estudioId: Types.ObjectId,
+  ) {
     const cliente = await this.findCliente(clienteId, estudioId);
     return this.formaModel
       .findOneAndUpdate(
@@ -46,7 +65,12 @@ export class IvaCatedralService {
       .exec();
   }
 
-  async guardarMes(clienteId: string, periodo: string, dto: GuardarMesIvaCatedralDto, estudioId: Types.ObjectId) {
+  async guardarMes(
+    clienteId: string,
+    periodo: string,
+    dto: GuardarMesIvaCatedralDto,
+    estudioId: Types.ObjectId,
+  ) {
     const cliente = await this.findCliente(clienteId, estudioId);
     this.validarPeriodo(periodo);
     const cambios: Partial<IvaCatedralMes> = {};
@@ -63,7 +87,12 @@ export class IvaCatedralService {
   }
 
   /** "Volver a lo de ARCA": descarta lo corregido o subido de ese mes. */
-  async descartarMes(clienteId: string, periodo: string, cuit: string, estudioId: Types.ObjectId): Promise<void> {
+  async descartarMes(
+    clienteId: string,
+    periodo: string,
+    cuit: string,
+    estudioId: Types.ObjectId,
+  ): Promise<void> {
     const cliente = await this.findCliente(clienteId, estudioId);
     await this.mesModel.deleteOne({ estudioId, clienteId: cliente._id, cuit, periodo }).exec();
   }
@@ -72,7 +101,10 @@ export class IvaCatedralService {
     if (!PERIODO.test(periodo)) throw new BadRequestException('El mes no es válido.');
   }
 
-  private async findCliente(clienteId: string, estudioId: Types.ObjectId): Promise<ClienteDocument> {
+  private async findCliente(
+    clienteId: string,
+    estudioId: Types.ObjectId,
+  ): Promise<ClienteDocument> {
     if (!Types.ObjectId.isValid(clienteId)) throw new NotFoundException('Cliente no encontrado');
     const cliente = await this.clienteModel.findOne({ _id: clienteId, estudioId }).exec();
     if (!cliente) throw new NotFoundException('Cliente no encontrado');

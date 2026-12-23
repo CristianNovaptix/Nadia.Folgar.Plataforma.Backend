@@ -464,6 +464,13 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   que la esperaba ("ARCA tardó demasiado", caso Frutos Miriam). `bajarZipLibroIva` pide el archivo directo con la
   sesión del navegador (hasta 5 min) y, si no, toca el botón y atiende también la ventana nueva. Probado en local
   con Frutos noviembre (80 compras, 635 ventas); no se sabe cuál de los dos caminos respondió.
+- **Cada noche (23-12-2026, pedido explícito)**: `LibroIvaService.traerTodosDeNoche` (00:05, después de
+  `sincronizarTodos`: `ArcaSyncService.esperarNocturna`) trae el Libro IVA del mes anterior de cada cliente con
+  clave, de a uno, y lo guarda en `IvaCatedralLibro` (los dos CSV sin tocar, `presentado`, `traidoEn`). También se
+  guarda cada vez que se trae desde la pantalla. Un mes ya presentado no se vuelve a traer; uno sin empezar en ARCA
+  ("Datos Iniciales") falla y se reintenta la noche siguiente. Se probó "día 1 y 11" y se descartó. En un borrador
+  toca "Importar desde ARCA" todas las noches: **sin comprobar** si eso vuelve a agregar un comprobante que el
+  estudio sacó a mano del borrador (pendiente de preguntarle al estudio antes de subir).
 
 ## Finanzas: pedidos de la dueña (22 y 23-12-2026)
 
