@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
@@ -143,6 +143,13 @@ export class FinanzasController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.finanzasService.guardarExtra(deudaId, dto, user);
+  }
+
+  /** Quita el extra de un mes; si el mes era solo ese extra, lo borra. */
+  @Delete('deudas/:deudaId/extra')
+  @Permissions(PERMISSIONS.FINANZAS_WRITE)
+  eliminarExtra(@Param('deudaId') deudaId: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.finanzasService.eliminarExtra(deudaId, user);
   }
 
   /** Extra de un mes del cliente; si ese mes todavía no tiene deuda, la crea. */

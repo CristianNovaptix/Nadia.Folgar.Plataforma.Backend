@@ -16,6 +16,8 @@ describe('alcanceClientesPlugin', () => {
   let Tarea: mongoose.Model<any>;
 
   let Gasto: mongoose.Model<any>;
+
+  let TareaPresentacion: mongoose.Model<any>;
   const yo = new Types.ObjectId();
   let mio: Types.ObjectId;
   let ajeno: Types.ObjectId;
@@ -40,6 +42,15 @@ describe('alcanceClientesPlugin', () => {
     mio = (await Cliente.create({ nombre: 'Mío', responsableIds: [yo] }))._id;
     ajeno = (await Cliente.create({ nombre: 'Ajeno', responsableIds: [] }))._id;
     await Tarea.create([
+      { titulo: 'de mi cliente', clienteId: mio },
+      { titulo: 'de otro', clienteId: ajeno },
+      { titulo: 'del estudio' },
+    ]);
+    TareaPresentacion = connection.model(
+      'TareaPresentacion',
+      new Schema({ titulo: String, clienteId: { type: Schema.Types.ObjectId, ref: 'Cliente' } }),
+    );
+    await TareaPresentacion.create([
       { titulo: 'de mi cliente', clienteId: mio },
       { titulo: 'de otro', clienteId: ajeno },
       { titulo: 'del estudio' },
@@ -71,6 +82,22 @@ describe('alcanceClientesPlugin', () => {
       // Los modelos sin cliente no cambian.
       expect(await Gasto.countDocuments()).toBe(1);
     });
+  });
+
+  it('las tarjetas del tablero sin cliente (del estudio) las ve solo la Contadora', async () => {
+    expect(await TareaPresentacion.countDocuments()).toBe(3);
+    await comoColaborador(async () => {
+      expect((await TareaPresentacion.find().lean()).map((t) => t.titulo)).toEqual([
+        'de mi cliente',
+      ]);
+      expect(await TareaPresentacion.findOne({ titulo: 'del estudio' })).toBeNull();
+      expect(await TareaPresentacion.aggregate([{ $count: 'n' }])).toEqual([{ n: 1 }]);
+      await TareaPresentacion.updateOne({ titulo: 'del estudio' }, { titulo: 'pisada' });
+      await TareaPresentacion.deleteOne({ titulo: 'del estudio' });
+      // En los demás modelos, lo del estudio lo sigue viendo.
+      expect(await Tarea.findOne({ titulo: 'del estudio' })).not.toBeNull();
+    });
+    expect(await TareaPresentacion.countDocuments({ titulo: 'del estudio' })).toBe(1);
   });
 
   it('no puede modificar ni borrar lo de un cliente ajeno', async () => {

@@ -497,6 +497,36 @@ describe('FinanzasService (base en memoria)', () => {
     expect(detalle.abono).toBe(100);
   });
 
+  it('quitar el extra de un mes ya pagado conserva la fecha en que se saldó y anota cuándo se editó', async () => {
+    await service.guardar(clienteA.toString(), { abono: 100 }, contadora);
+    await service.generarDeudasManual(periodo, clienteA.toString(), contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    await service.registrarPago(deudaId, { monto: 100 }, contadora);
+    const original = new Date('2020-01-15T12:00:00.000Z');
+    await deudaModel.updateOne({ _id: deudaId }, { $set: { fechaCompletada: original } });
+
+    const conExtra = await service.guardarExtra(deudaId, { extra: 30 }, contadora);
+    expect(conExtra.deudas[0]).toMatchObject({ monto: 130, extra: 30, saldo: 30 });
+
+    const sinExtra = await service.eliminarExtra(deudaId, contadora);
+    expect(sinExtra.deudas[0]).toMatchObject({ monto: 100, extra: 0, saldo: 0, estado: 'pagada' });
+    expect(sinExtra.deudas[0].fechaCompletada).toEqual(original);
+    expect(sinExtra.deudas[0].editadaEn).toBeInstanceOf(Date);
+  });
+
+  it('un mes que es solo un extra desaparece al quitarlo, y no se puede quitar un extra ya cobrado', async () => {
+    await service.guardarExtraDelMes(clienteA.toString(), { periodo, extra: 50 }, contadora);
+    const deudaId = (await deudaModel.findOne().lean())!._id.toString();
+    await service.registrarPago(deudaId, { monto: 50 }, contadora);
+    await expect(service.eliminarExtra(deudaId, contadora)).rejects.toThrow('ya tiene pagos');
+
+    await service.guardarExtraDelMes(clienteB.toString(), { periodo, extra: 70 }, contadora);
+    const otra = (await deudaModel.findOne({ clienteId: clienteB }).lean())!._id.toString();
+    const detalle = await service.eliminarExtra(otra, contadora);
+    expect(detalle.deudas).toHaveLength(0);
+    expect(await deudaModel.countDocuments({ clienteId: clienteB })).toBe(0);
+  });
+
   it('la generación manual avisa si falta el abono, si ya existe o si el mes no empezó', async () => {
     await expect(
       service.generarDeudasManual(periodo, clienteA.toString(), contadora),

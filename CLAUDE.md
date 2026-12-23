@@ -386,6 +386,9 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   Un cliente que da de alta un colaborador queda a su cargo. Gastos e importes manuales del Inicio:
   solo `admin`. `Cliente.responsableIds`/`responsableTitularId` pasaron a `SchemaTypes.ObjectId`
   (se guardaban ids como texto; 44 clientes corregidos a mano).
+- **Tareas sin cliente (22-12-2026, pedido explícito de la dueña)**: las tarjetas del tablero sin
+  cliente (del estudio) las ve solo la Contadora. `alcanceClientesPlugin` no deja pasar
+  `clienteId: null` en `TareaPresentacion` (`SOLO_CON_CLIENTE`); los demás modelos siguen igual.
 
 ## IVA para Catedral (04-12-2026)
 
@@ -453,6 +456,24 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   Ventas → "Importar desde ARCA" (conservando lo ya incluido) → Vista previa → `#btnDescargarVistaPrevia`. Solo sobre un
   borrador ORIGINAL ya empezado. **Nunca** tocar `#btnGenerarPresentacion` (finaliza) ni `#btnEliminarBorrador`,
   ni contestar "Datos Iniciales" (son decisiones de la declaración).
+- **Mes ya presentado (22-12-2026)**: si `select#periodo` no ofrece el mes, `verLibroIvaPresentado` lo abre desde
+  "Declaraciones juradas presentadas → Libro IVA → Ver" (nunca "Rectificar"). `descargarLibroIva` devuelve
+  `presentado` (fecha "dd/mm/aaaa" o '' = borrador), que se guarda en `IvaCatedralMes.presentado`.
+- **Bajada del archivo (23-12-2026)**: en un borrador el botón de exportar abre el .zip en una ventana nueva
+  (`window.open("descargarPresentacionZIPNew.do?s=false")`) y con libros grandes la descarga no llegaba a la página
+  que la esperaba ("ARCA tardó demasiado", caso Frutos Miriam). `bajarZipLibroIva` pide el archivo directo con la
+  sesión del navegador (hasta 5 min) y, si no, toca el botón y atiende también la ventana nueva. Probado en local
+  con Frutos noviembre (80 compras, 635 ventas); no se sabe cuál de los dos caminos respondió.
+
+## Finanzas: pedidos de la dueña (22 y 23-12-2026)
+
+- `GET /finanzas/honorarios` suma `adelantadoPara` (meses futuros con adelanto vigente) y `deudaActual.extra`;
+  la plata adelantada sigue contando en el mes en que entró (`mesDelCobro` no cambió).
+- `DELETE /finanzas/deudas/:deudaId/extra` (`eliminarExtra`, `finanzas.write`): quita el extra; si el mes era solo
+  ese extra y nunca tuvo pagos borra la deuda; con el extra ya cobrado responde 400.
+- `DeudaHonorario.editadaEn`: última vez que se cambió el importe a mano. `fechaCompletada` ya no se pisa con el
+  día de la edición ni se borra si el mes vuelve a deber por un cambio de importe (`fechaDeSaldado`).
+- La planilla (`GET /finanzas/honorarios/planilla`) devuelve `periodo` en cada adelanto.
 
 ## Cambiar de rol: ver como colaboradora o cliente (17-12-2026)
 

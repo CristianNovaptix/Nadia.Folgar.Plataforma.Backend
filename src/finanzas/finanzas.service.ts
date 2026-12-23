@@ -184,6 +184,18 @@ type ClienteBasico = {
   esporadico?: boolean;
 };
 type DeudaLean = DeudaHonorario & { _id: Types.ObjectId; createdAt?: Date };
+
+/**
+ * Cuándo se saldó un mes que queda pagado por un cambio de importe (no por un pago nuevo): la
+ * fecha que ya tenía o, si se había perdido, la de su último pago. Nunca el día de la edición.
+ */
+function fechaDeSaldado(deuda: DeudaLean): Date {
+  if (deuda.fechaCompletada) return deuda.fechaCompletada;
+  const fechas = (deuda.pagos ?? [])
+    .filter((p) => !p.anulado)
+    .map((p) => new Date(p.fecha).getTime());
+  return fechas.length ? new Date(Math.max(...fechas)) : new Date();
+}
 type ConfigLean = HonorarioConfig & { _id: Types.ObjectId };
 
 /**
@@ -204,6 +216,21 @@ export function saldoAFavorDe(config?: { adelantos?: AdelantoHonorario[] } | nul
       .filter((a) => !a.anulado)
       .reduce((s, a) => s + (a.disponible ?? 0), 0),
   );
+}
+
+/** Pagos adelantados sin usar, reservados para meses posteriores a `periodoActual`, sumados por mes. */
+export function adelantadoPorMes(
+  config: { adelantos?: AdelantoHonorario[] } | null | undefined,
+  periodoActual: string,
+): { periodo: string; monto: number }[] {
+  const porMes = new Map<string, number>();
+  for (const a of config?.adelantos ?? []) {
+    if (a.anulado || !(a.disponible > 0) || !a.periodo || a.periodo <= periodoActual) continue;
+    porMes.set(a.periodo, redondear((porMes.get(a.periodo) ?? 0) + a.disponible));
+  }
+  return [...porMes.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([periodo, monto]) => ({ periodo, monto }));
 }
 
 function refDe(valor: unknown): { _id: string; nombre: string } | null {
@@ -349,7 +376,9 @@ export class FinanzasService {
           clienteId: { $in: ids },
           $or: [{ estado: { $ne: EstadoDeuda.PAGADA } }, { periodo }],
         })
-        .select('clienteId periodo monto pagado estado fechaVencimiento plan planPagadoPrevio')
+        .select(
+          'clienteId periodo monto extra pagado estado fechaVencimiento plan planPagadoPrevio',
+        )
         .lean<DeudaLean[]>()
         .exec(),
     ]);
@@ -389,6 +418,8 @@ export class FinanzasService {
           diaVencimiento: config?.diaVencimiento ?? DIA_VENCIMIENTO_DEFECTO,
           /** Pagos adelantados que todavía no se descontaron de ninguna deuda. */
           saldoAFavor: saldoAFavorDe(config),
+          /** Lo pagado por adelantado para meses que todavía no llegaron, mes por mes. */
+          adelantadoPara: adelantadoPorMes(config, periodo),
           saldoPendiente: redondear(impagas.reduce((s, d) => s + (d.monto - d.pagado), 0)),
           /** Parte de lo que debe que ya pasó su vencimiento. */
           saldoVencido: redondear(
@@ -401,6 +432,8 @@ export class FinanzasService {
                 _id: actual._id.toString(),
                 periodo: actual.periodo,
                 monto: actual.monto,
+                /** Extra de este mes, ya incluido en `monto`. */
+                extra: actual.extra ?? 0,
                 pagado: actual.pagado,
                 estado: actual.estado,
                 fechaVencimiento: actual.fechaVencimiento ?? null,
@@ -456,6 +489,8 @@ export class FinanzasService {
             .map((a) => ({
               monto: a.disponible,
               fecha: a.fecha,
+              /** Mes para el que se pagó por adelantado; `null` = a favor, sin mes. */
+              periodo: a.periodo ?? null,
               medio: a.medio,
               banco: a.banco ?? null,
               nota: a.nota ?? null,
@@ -578,6 +613,7 @@ export class FinanzasService {
         estado: d.estado,
         origen: d.origen,
         fechaCompletada: d.fechaCompletada ?? null,
+        editadaEn: d.editadaEn ?? null,
         generadaEn: d.createdAt ?? null,
         facturador: refDe(d.facturadorId),
         facturas: facturasDe(d.facturas, d.monto),
@@ -873,7 +909,8 @@ export class FinanzasService {
             $set: {
               monto,
               estado,
-              ...(estado === EstadoDeuda.PAGADA ? { fechaCompletada: new Date() } : {}),
+              editadaEn: new Date(),
+              ...(estado === EstadoDeuda.PAGADA ? { fechaCompletada: fechaDeSaldado(deuda) } : {}),
             },
           },
         )
@@ -970,6 +1007,36 @@ export class FinanzasService {
       { monto, extra, extraConcepto: dto.extraConcepto ?? deuda.extraConcepto ?? '' },
       user,
     );
+  }
+
+  /**
+   * Quita el extra de un mes. Si el mes era solo ese extra y nunca tuvo pagos, el mes se borra
+   * (no queda un renglón en $0); si no, queda con su honorario.
+   */
+  async eliminarExtra(deudaId: string, user: AuthenticatedUser) {
+    const { deuda, cliente } = await this.deudaAccesible(deudaId, user);
+    const extra = deuda.extra ?? 0;
+    if (extra <= 0) return this.detalle(cliente._id.toString(), user);
+    const monto = redondear(deuda.monto - extra);
+    if (monto < deuda.pagado) {
+      throw new BadRequestException(
+        'Ese extra ya tiene pagos: primero anulá o corregí el pago de ese mes',
+      );
+    }
+    if (monto > 0 || (deuda.pagos?.length ?? 0) > 0) {
+      return this.actualizarDeuda(deudaId, { monto, extra: 0 }, user);
+    }
+    await this.deudaModel.deleteOne({ _id: deuda._id }).exec();
+    await this.historial.registrar(
+      cliente._id,
+      new Types.ObjectId(user.estudioId),
+      {
+        tipo: EVENTO_FINANZAS.DEUDA,
+        descripcion: `Honorarios de ${nombrePeriodo(deuda.periodo)}: se eliminó el extra de ${pesos(extra)}`,
+      },
+      user.userId,
+    );
+    return this.detalle(cliente._id.toString(), user);
   }
 
   /**
@@ -1313,8 +1380,10 @@ export class FinanzasService {
       const estado = estadoDe(monto, deuda.pagado);
       set.monto = monto;
       set.estado = estado;
-      if (estado === EstadoDeuda.PAGADA) set.fechaCompletada = new Date();
-      else unset.fechaCompletada = 1;
+      set.editadaEn = new Date();
+      // La fecha en que se saldó no se pisa con la de hoy, y tampoco se borra si el mes vuelve a
+      // deber: así, si después se deshace el cambio, sigue siendo la original.
+      if (estado === EstadoDeuda.PAGADA) set.fechaCompletada = fechaDeSaldado(deuda);
       // Si lo único que cambió es el extra, el honorario del mes sigue igual: no se anota como cambio de importe.
       const baseAntes = redondear(deuda.monto - (deuda.extra ?? 0));
       const baseAhora = redondear(monto - (dto.extra ?? deuda.extra ?? 0));

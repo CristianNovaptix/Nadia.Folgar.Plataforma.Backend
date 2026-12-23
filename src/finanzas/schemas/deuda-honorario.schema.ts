@@ -143,6 +143,10 @@ export class DeudaHonorario {
   @Prop()
   fechaCompletada?: Date;
 
+  /** Última vez que se cambió a mano el importe del mes (honorario o extra). */
+  @Prop()
+  editadaEn?: Date;
+
   /** Quién facturaba y qué día se emitía al generarse esta deuda. */
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
   facturadorId?: Types.ObjectId;
