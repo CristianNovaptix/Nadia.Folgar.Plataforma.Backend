@@ -48,7 +48,11 @@ describe('alcanceClientesPlugin', () => {
     ]);
     TareaPresentacion = connection.model(
       'TareaPresentacion',
-      new Schema({ titulo: String, clienteId: { type: Schema.Types.ObjectId, ref: 'Cliente' } }),
+      new Schema({
+        titulo: String,
+        clienteId: { type: Schema.Types.ObjectId, ref: 'Cliente' },
+        asignados: [Schema.Types.ObjectId],
+      }),
     );
     await TareaPresentacion.create([
       { titulo: 'de mi cliente', clienteId: mio },
@@ -98,6 +102,27 @@ describe('alcanceClientesPlugin', () => {
       expect(await Tarea.findOne({ titulo: 'del estudio' })).not.toBeNull();
     });
     expect(await TareaPresentacion.countDocuments({ titulo: 'del estudio' })).toBe(1);
+  });
+
+  it('una tarjeta sin cliente asignada al colaborador sí la ve (sus pendientes), no la de otra persona', async () => {
+    await TareaPresentacion.create([
+      { titulo: 'mi pendiente', asignados: [yo] },
+      { titulo: 'pendiente ajeno', asignados: [new Types.ObjectId()] },
+    ]);
+    await comoColaborador(async () => {
+      const titulos = (await TareaPresentacion.find().lean()).map((t) => t.titulo);
+      expect(titulos).toContain('mi pendiente');
+      expect(titulos).not.toContain('pendiente ajeno');
+      expect(titulos).not.toContain('del estudio');
+      await TareaPresentacion.updateOne({ titulo: 'pendiente ajeno' }, { titulo: 'pisado' });
+      await TareaPresentacion.updateOne(
+        { titulo: 'mi pendiente' },
+        { titulo: 'mi pendiente editado' },
+      );
+    });
+    expect(await TareaPresentacion.countDocuments({ titulo: 'pendiente ajeno' })).toBe(1);
+    expect(await TareaPresentacion.countDocuments({ titulo: 'mi pendiente editado' })).toBe(1);
+    await TareaPresentacion.deleteMany({ titulo: /pendiente/ });
   });
 
   it('no puede modificar ni borrar lo de un cliente ajeno', async () => {

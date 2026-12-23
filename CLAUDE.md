@@ -482,6 +482,15 @@ shape `{statusCode,message,error,timestamp,path}` → 401 sin token).
   día de la edición ni se borra si el mes vuelve a deber por un cambio de importe (`fechaDeSaldado`).
 - La planilla (`GET /finanzas/honorarios/planilla`) devuelve `periodo` en cada adelanto.
 
+## Pendientes de la colaboradora y tareas sin cliente (23-12-2026)
+
+- `GET/POST /iva-tareas/pendientes` (`IvaTareasService.findPendientes`/`createPendiente`): los "Pendientes" del Inicio
+  son tarjetas del tablero sin cliente, asignadas a quien las anota (pedido explícito: no una lista aparte). Se
+  editan, mueven y eliminan con las rutas de siempre del tablero.
+- `alcanceClientesPlugin`: una colaboradora ve una `TareaPresentacion` sin cliente **solo si está entre sus
+  asignados** (sus pendientes y los recordatorios que le tocan, ej. art. 80). Las demás tareas del estudio siguen
+  siendo solo de la Contadora (regla del 22-12-2026).
+
 ## Cambiar de rol: ver como colaboradora o cliente (17-12-2026)
 
 - `POST /auth/ver-como` (`VerComoService`, solo rol `admin`): emite el token de una colaboradora o un

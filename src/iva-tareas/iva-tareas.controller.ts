@@ -1,3 +1,4 @@
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import {
   Body,
   Controller,
@@ -28,6 +29,13 @@ import { AnalizarDocumentoTareasDto } from './dto/analizar-documento-tareas.dto'
 import { ImportarTareasDocumentoDto } from './dto/importar-tareas-documento.dto';
 import { CreateTareaAdjuntoDto } from './dto/create-tarea-adjunto.dto';
 
+class CreatePendienteDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(300)
+  titulo: string;
+}
+
 @ApiTags('iva-tareas')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -39,6 +47,26 @@ export class IvaTareasController {
   @Permissions(PERMISSIONS.IVA_TAREAS_READ)
   findKanban(@Query() query: QueryKanbanDto, @CurrentUser() user: AuthenticatedUser) {
     return this.ivaTareasService.findKanban(new Types.ObjectId(user.estudioId), query);
+  }
+
+  /** Pendientes propios (tarjetas sin cliente asignadas a quien consulta), de cualquier mes. */
+  @Get('pendientes')
+  @Permissions(PERMISSIONS.IVA_TAREAS_READ)
+  findPendientes(@CurrentUser() user: AuthenticatedUser) {
+    return this.ivaTareasService.findPendientes(
+      new Types.ObjectId(user.estudioId),
+      new Types.ObjectId(user.userId),
+    );
+  }
+
+  @Post('pendientes')
+  @Permissions(PERMISSIONS.IVA_TAREAS_WRITE)
+  createPendiente(@Body() dto: CreatePendienteDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.ivaTareasService.createPendiente(
+      dto.titulo,
+      new Types.ObjectId(user.estudioId),
+      new Types.ObjectId(user.userId),
+    );
   }
 
   /** Declarada antes de `:id`, mismo criterio que 'kanban'/'miembros'. */
@@ -133,7 +161,12 @@ export class IvaTareasController {
     @Body() dto: UpdateTareaPresentacionDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.ivaTareasService.updateTarea(id, dto, new Types.ObjectId(user.estudioId), user.userId);
+    return this.ivaTareasService.updateTarea(
+      id,
+      dto,
+      new Types.ObjectId(user.estudioId),
+      user.userId,
+    );
   }
 
   @Delete(':id')

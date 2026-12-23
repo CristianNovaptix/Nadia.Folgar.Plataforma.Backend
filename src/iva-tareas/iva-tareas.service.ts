@@ -601,6 +601,38 @@ export class IvaTareasService {
     return tarea;
   }
 
+  /**
+   * "Pendientes" del Inicio: cosas sueltas de cada persona. Son tarjetas del tablero sin cliente,
+   * asignadas a quien las anotó (pedido explícito: no es una lista aparte del tablero).
+   */
+  async createPendiente(
+    titulo: string,
+    estudioId: Types.ObjectId,
+    userId: Types.ObjectId,
+  ): Promise<TareaPresentacionDocument> {
+    const estado = EstadoTarea.PENDIENTE;
+    const posicion = await this.tareaModel.countDocuments({ estudioId, estado }).exec();
+    return this.tareaModel.create({
+      periodo: periodoActual(),
+      estado,
+      posicion,
+      asignados: [userId],
+      checklist: [],
+      etiquetas: [],
+      titulo: titulo.trim(),
+      creadoPor: userId,
+      estudioId,
+    });
+  }
+
+  /** Los pendientes de esa persona, de cualquier mes: primero lo que falta, lo más nuevo arriba. */
+  findPendientes(estudioId: Types.ObjectId, userId: Types.ObjectId) {
+    return this.tareaModel
+      .find({ estudioId, clienteId: null, asignados: userId, enPapelera: { $ne: true } })
+      .sort({ createdAt: -1 })
+      .exec();
+  }
+
   async createTarea(
     dto: CreateTareaPresentacionDto,
     estudioId: Types.ObjectId,
