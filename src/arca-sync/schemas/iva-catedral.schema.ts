@@ -86,5 +86,44 @@ export class IvaCatedralMes {
   estudioId: Types.ObjectId;
 }
 
+export type IvaCatedralLibroDocument = HydratedDocument<IvaCatedralLibro>;
+
+/**
+ * El Libro IVA de un mes tal como lo entregó ARCA la última vez (los dos CSV, sin tocar). Se
+ * guarda cada vez que se trae —de noche, solo, o desde la pantalla— para que al abrir el mes
+ * ya esté. No es lo que el usuario corrigió: eso va en `IvaCatedralMes`.
+ */
+@Schema(baseSchemaOptions)
+export class IvaCatedralLibro {
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Cliente', required: true })
+  clienteId: Types.ObjectId;
+
+  @Prop({ required: true })
+  cuit: string;
+
+  /** AAAA-MM. */
+  @Prop({ required: true })
+  periodo: string;
+
+  @Prop({ required: true })
+  compras: string;
+
+  @Prop({ required: true })
+  ventas: string;
+
+  /** Fecha ("dd/mm/aaaa") si el mes ya estaba presentado; vacío = borrador. */
+  @Prop({ default: '' })
+  presentado: string;
+
+  @Prop({ required: true })
+  traidoEn: Date;
+
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Estudio', required: true, index: true })
+  estudioId: Types.ObjectId;
+}
+
+export const IvaCatedralLibroSchema = SchemaFactory.createForClass(IvaCatedralLibro);
+IvaCatedralLibroSchema.index({ estudioId: 1, clienteId: 1, cuit: 1, periodo: 1 }, { unique: true });
+
 export const IvaCatedralMesSchema = SchemaFactory.createForClass(IvaCatedralMes);
 IvaCatedralMesSchema.index({ estudioId: 1, clienteId: 1, cuit: 1, periodo: 1 }, { unique: true });

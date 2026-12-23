@@ -63,6 +63,8 @@ export class ArcaSyncService {
   /** Clientes con una sincronización en curso, para no abrir dos navegadores contra el mismo. */
   /** Sincronizaciones en curso por cliente: un segundo pedido espera la misma en vez de abrir otra. */
   private readonly enCurso = new Map<string, Promise<ArcaSincronizacionDocument>>();
+  /** La actualización de todos los clientes de esta noche, mientras corre. */
+  private nocturna: Promise<void> | null = null;
 
   constructor(
     @InjectModel(Cliente.name) private readonly clienteModel: Model<ClienteDocument>,
@@ -74,11 +76,16 @@ export class ArcaSyncService {
 
   async findAll(estudioId: Types.ObjectId): Promise<ClienteArcaResumen[]> {
     const [clientes, sincronizaciones] = await Promise.all([
-      this.clienteModel.find({ ...FILTRO_CON_ARCA, estudioId }).sort({ nombre: 1 }).exec(),
+      this.clienteModel
+        .find({ ...FILTRO_CON_ARCA, estudioId })
+        .sort({ nombre: 1 })
+        .exec(),
       this.sincronizacionModel.find({ estudioId }).exec(),
     ]);
     const porCliente = new Map(sincronizaciones.map((s) => [s.clienteId.toString(), s]));
-    return clientes.map((cliente) => this.toResumen(cliente, porCliente.get(cliente._id.toString())));
+    return clientes.map((cliente) =>
+      this.toResumen(cliente, porCliente.get(cliente._id.toString())),
+    );
   }
 
   async findOne(clienteId: string, estudioId: Types.ObjectId): Promise<ClienteArcaResumen> {
@@ -89,7 +96,10 @@ export class ArcaSyncService {
     return this.toResumen(cliente, sincronizacion ?? undefined);
   }
 
-  async sincronizarCliente(clienteId: string, estudioId: Types.ObjectId): Promise<ClienteArcaResumen> {
+  async sincronizarCliente(
+    clienteId: string,
+    estudioId: Types.ObjectId,
+  ): Promise<ClienteArcaResumen> {
     const cliente = await this.findClienteConArca(clienteId, estudioId);
     const sincronizacion = await this.sincronizar(cliente);
     return this.toResumen(cliente, sincronizacion);
@@ -102,6 +112,16 @@ export class ArcaSyncService {
    */
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'America/Argentina/Buenos_Aires' })
   async sincronizarTodos(): Promise<void> {
+    this.nocturna = this.sincronizarCadaCliente().finally(() => (this.nocturna = null));
+    await this.nocturna;
+  }
+
+  /** Espera a que termine la actualización de la noche (no falla aunque ella falle). */
+  async esperarNocturna(): Promise<void> {
+    await this.nocturna?.catch(() => undefined);
+  }
+
+  private async sincronizarCadaCliente(): Promise<void> {
     const clientes = await this.clienteModel.find(FILTRO_CON_ARCA).exec();
     let errores = 0;
     // De a uno a la vez: cada uno abre un navegador y no conviene saturar a ARCA.
@@ -169,7 +189,12 @@ export class ArcaSyncService {
       const cuit = (cliente.cuit ?? '').replace(/\D/g, '');
       if (cuit.length !== 11) continue;
       const usuario = cliente.credencialesArca?.usuario ?? '';
-      const base = { clienteId: cliente._id.toString(), nombre: cliente.nombre, cuit: cliente.cuit, usuario };
+      const base = {
+        clienteId: cliente._id.toString(),
+        nombre: cliente.nombre,
+        cuit: cliente.cuit,
+        usuario,
+      };
       const tieneClave = Boolean(usuario && cliente.credencialesArca?.passwordCifrada);
       const sync = porCliente.get(cliente._id.toString());
       if (!tieneClave) {
@@ -269,7 +294,10 @@ export class ArcaSyncService {
       .exec())!;
   }
 
-  private async findClienteConArca(clienteId: string, estudioId: Types.ObjectId): Promise<ClienteDocument> {
+  private async findClienteConArca(
+    clienteId: string,
+    estudioId: Types.ObjectId,
+  ): Promise<ClienteDocument> {
     if (!Types.ObjectId.isValid(clienteId)) {
       throw new NotFoundException('Cliente no encontrado');
     }
@@ -282,7 +310,10 @@ export class ArcaSyncService {
     return cliente;
   }
 
-  private toResumen(cliente: ClienteDocument, sync?: ArcaSincronizacionDocument): ClienteArcaResumen {
+  private toResumen(
+    cliente: ClienteDocument,
+    sync?: ArcaSincronizacionDocument,
+  ): ClienteArcaResumen {
     const cuitPropio = (cliente.credencialesArca?.usuario ?? cliente.cuit ?? '').replace(/\D/g, '');
     return {
       clienteId: cliente._id.toString(),
@@ -291,13 +322,21 @@ export class ArcaSyncService {
       usuario: cliente.credencialesArca?.usuario ?? '',
       // Una sincronización guardada antes de separar los datos por CUIT se trata como
       // "nunca": así la pantalla la vuelve a traer sola al abrir el cliente.
-      estado: sync && (sync.datosPorCuit || sync.estado !== ArcaSincronizacionEstado.OK) ? sync.estado : 'nunca',
+      estado:
+        sync && (sync.datosPorCuit || sync.estado !== ArcaSincronizacionEstado.OK)
+          ? sync.estado
+          : 'nunca',
       ultimaSincronizacion: sync?.ultimaSincronizacion,
       ultimoIntento: sync?.ultimoIntento,
       ultimoError: sync?.ultimoError,
-      contribuyentes: sync?.contribuyentes?.length ? sync.contribuyentes : [{ cuit: cuitPropio, nombre: cliente.nombre }],
+      contribuyentes: sync?.contribuyentes?.length
+        ? sync.contribuyentes
+        : [{ cuit: cuitPropio, nombre: cliente.nombre }],
       datosPorCuit: Object.fromEntries(
-        Object.entries(sync?.datosPorCuit ?? {}).map(([cuit, datos]) => [cuit, { ...ARCA_DATOS_VACIOS, ...datos }]),
+        Object.entries(sync?.datosPorCuit ?? {}).map(([cuit, datos]) => [
+          cuit,
+          { ...ARCA_DATOS_VACIOS, ...datos },
+        ]),
       ),
     };
   }

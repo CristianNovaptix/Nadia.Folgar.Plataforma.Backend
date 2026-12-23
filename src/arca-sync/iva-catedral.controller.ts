@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Types } from 'mongoose';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -7,7 +18,11 @@ import { Permissions } from '../common/decorators/permissions.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/permissions';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
-import { GuardarFormaIvaCatedralDto, GuardarMesIvaCatedralDto, TraerLibroIvaDto } from './dto/iva-catedral.dto';
+import {
+  GuardarFormaIvaCatedralDto,
+  GuardarMesIvaCatedralDto,
+  TraerLibroIvaDto,
+} from './dto/iva-catedral.dto';
 import { IvaCatedralService } from './iva-catedral.service';
 import { LibroIvaService } from './libro-iva.service';
 
@@ -32,7 +47,12 @@ export class IvaCatedralController {
     @Body() dto: TraerLibroIvaDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.libroIvaService.empezar(clienteId, periodo, dto.cuit, new Types.ObjectId(user.estudioId));
+    return this.libroIvaService.empezar(
+      clienteId,
+      periodo,
+      dto.cuit,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 
   @Get(':clienteId/:periodo/libro-iva')
@@ -43,7 +63,12 @@ export class IvaCatedralController {
     @Query('cuit') cuit: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.libroIvaService.estado(clienteId, periodo, cuit, new Types.ObjectId(user.estudioId));
+    return this.libroIvaService.estado(
+      clienteId,
+      periodo,
+      cuit,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 
   @Put(':clienteId/forma')
@@ -64,7 +89,12 @@ export class IvaCatedralController {
     @Query('cuit') cuit: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.ivaCatedralService.findMes(clienteId, periodo, cuit, new Types.ObjectId(user.estudioId));
+    return this.ivaCatedralService.findMes(
+      clienteId,
+      periodo,
+      cuit,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 
   @Put(':clienteId/:periodo')
@@ -75,7 +105,12 @@ export class IvaCatedralController {
     @Body() dto: GuardarMesIvaCatedralDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.ivaCatedralService.guardarMes(clienteId, periodo, dto, new Types.ObjectId(user.estudioId));
+    return this.ivaCatedralService.guardarMes(
+      clienteId,
+      periodo,
+      dto,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 
   @Delete(':clienteId/:periodo')
@@ -87,6 +122,11 @@ export class IvaCatedralController {
     @Query('cuit') cuit: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.ivaCatedralService.descartarMes(clienteId, periodo, cuit, new Types.ObjectId(user.estudioId));
+    return this.ivaCatedralService.descartarMes(
+      clienteId,
+      periodo,
+      cuit,
+      new Types.ObjectId(user.estudioId),
+    );
   }
 }
