@@ -75,6 +75,13 @@ export class IvaCatedralMes {
   @Prop({ type: SchemaTypes.Mixed })
   ventas?: Record<string, unknown>[];
 
+  /**
+   * Cómo estaba el mes en ARCA cuando se trajo el Libro IVA: fecha ("dd/mm/aaaa") si ya estaba
+   * presentado, vacío si era un borrador. Sin el campo = no vino de ARCA (subido o corregido a mano).
+   */
+  @Prop()
+  presentado?: string;
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Estudio', required: true, index: true })
   estudioId: Types.ObjectId;
 }

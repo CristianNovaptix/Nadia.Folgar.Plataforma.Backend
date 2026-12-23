@@ -170,6 +170,8 @@ export interface ArcaSincronizacionResultado {
 export interface ArcaLibroIva {
   compras: string;
   ventas: string;
+  /** Fecha ("dd/mm/aaaa") en que se presentó ese mes en ARCA; vacío = todavía es un borrador. */
+  presentado?: string;
 }
 
 export interface ArcaPortalPort {

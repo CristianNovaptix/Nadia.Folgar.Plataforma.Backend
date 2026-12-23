@@ -39,6 +39,8 @@ const LIVA = 'https://liva.afip.gob.ar/liva/jsp';
 const TIMEOUT_MS = 60_000;
 /** Cuánto se espera a que ARCA termine de importar las compras o las ventas al Libro IVA. */
 const IMPORTACION_MS = 180_000;
+/** Armar el .zip del Libro IVA de un mes con cientos de comprobantes puede tardar varios minutos. */
+const DESCARGA_MS = 300_000;
 /** Desde qué período se pide el cálculo de deuda de la cuenta corriente (CCMA). */
 const CCMA_DESDE = '01/2004';
 const ORDEN_PRESENTACIONES = encodeURIComponent('{"valor":"FECHA_PRESENTACION","tipo":"desc"}');
@@ -214,7 +216,8 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
       await this.elegirRepresentadoIva(p, cuit);
       paso = 'abrir el Libro IVA del mes';
       // Un mes ya presentado no se importa ni se toca: se abre con "Ver" y queda en la vista previa.
-      const presentado = (await this.entrarAlLibroIva(p, cuit, periodo)) === 'presentado';
+      const situacion = await this.entrarAlLibroIva(p, cuit, periodo);
+      const presentado = situacion !== 'borrador';
       if (!presentado) {
         for (const libro of ['Compras', 'Ventas'] as const) {
           paso = `importar las ${libro.toLowerCase()}`;
@@ -230,11 +233,10 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
           const exportar = p.locator('#btnDescargarVistaPrevia');
           await exportar.waitFor({ timeout: IMPORTACION_MS });
           paso = 'bajar el archivo del Libro IVA';
-          const [descarga] = await Promise.all([
-            p.waitForEvent('download', { timeout: IMPORTACION_MS }),
-            exportar.click(),
-          ]);
-          return await leerZipLibroIva(await readFile(await descarga.path()));
+          return {
+            ...(await leerZipLibroIva(await this.bajarZipLibroIva(context, p))),
+            presentado: situacion === 'borrador' ? '' : situacion.presentado,
+          };
         } catch (error) {
           if (intento >= 1 || !(error instanceof Error) || !/Timeout/.test(error.message)) throw error;
           this.logger.warn(`Libro IVA, "${paso}": ${error.message.split('\n')[0]} — se reintenta`);
@@ -284,6 +286,37 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     }
   }
 
+  /**
+   * En un borrador, el botón de exportar abre el archivo en una ventana nueva
+   * (`window.open("descargarPresentacionZIPNew.do?s=false")`, visto en ARCA el 22-12-2026): con un libro
+   * grande la descarga no llegaba a la página que la esperaba (Frutos, 103 compras y 634 ventas). Se pide
+   * el archivo directo con la misma sesión; tocar el botón queda como segunda opción.
+   */
+  private async bajarZipLibroIva(context: BrowserContext, p: Page): Promise<Buffer> {
+    const exportar = p.locator('#btnDescargarVistaPrevia');
+    const href = (await exportar.getAttribute('href')) ?? '';
+    const destino = /^(#|javascript:|$)/i.test(href) ? 'descargarPresentacionZIPNew.do?s=false' : href;
+    try {
+      const respuesta = await context.request.get(new URL(destino, p.url()).toString(), { timeout: DESCARGA_MS });
+      const cuerpo = await respuesta.body();
+      // Un .zip empieza con "PK"; si ARCA contestó otra cosa (una página), se prueba con el botón.
+      if (respuesta.ok() && cuerpo.subarray(0, 2).toString('latin1') === 'PK') return cuerpo;
+      this.logger.warn(`Libro IVA: el pedido directo del archivo devolvió ${respuesta.status()} y no un .zip`);
+    } catch (error) {
+      this.logger.warn(`Libro IVA: falló el pedido directo del archivo: ${(error as Error).message.split('\n')[0]}`);
+    }
+    const enVentana = context
+      .waitForEvent('page', { timeout: IMPORTACION_MS })
+      .then((ventana) => ventana.waitForEvent('download', { timeout: IMPORTACION_MS }));
+    const [descarga] = await Promise.all([
+      Promise.any([p.waitForEvent('download', { timeout: IMPORTACION_MS }), enVentana]).catch(() => {
+        throw new Error('Timeout: ARCA no entregó el archivo del Libro IVA');
+      }),
+      exportar.click(),
+    ]);
+    return readFile(await descarga.path());
+  }
+
   /** Con otra sesión abierta del mismo CUIT, el Portal IVA a veces queda en blanco: se reabre. */
   private async abrirPortalIva(context: BrowserContext, portal: Page): Promise<Page> {
     for (let intento = 0; ; intento += 1) {
@@ -330,7 +363,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
   }
 
   /** Desde el inicio del Portal IVA hasta el menú del Libro IVA del período. */
-  private async entrarAlLibroIva(p: Page, cuit: string, periodo: string): Promise<'borrador' | 'presentado'> {
+  private async entrarAlLibroIva(p: Page, cuit: string, periodo: string): Promise<'borrador' | { presentado: string }> {
     const [anio, mes] = periodo.split('-');
     const nombre = `${mes}/${anio}`;
     // Primera tarjeta: "Nueva declaración jurada" (la segunda es "presentadas → Consultar").
@@ -340,8 +373,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     const opciones = await selector.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
     if (!opciones.includes(`${anio}${mes}`)) {
       // ARCA deja de ofrecer el mes cuando ya se presentó: se busca entre las presentadas.
-      await this.verLibroIvaPresentado(p, cuit, nombre);
-      return 'presentado';
+      return { presentado: await this.verLibroIvaPresentado(p, cuit, nombre) };
     }
     await selector.selectOption(`${anio}${mes}`);
     await p.locator('button', { hasText: /^\s*continuar\s*$/i }).click();
@@ -369,7 +401,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
    * Declaraciones juradas presentadas → Libro IVA → "Ver" del mes: abre la vista previa de lo presentado
    * (visto en ARCA el 22-12-2026). Solo se mira: nunca se toca "Rectificar".
    */
-  private async verLibroIvaPresentado(p: Page, cuit: string, nombre: string): Promise<void> {
+  private async verLibroIvaPresentado(p: Page, cuit: string, nombre: string): Promise<string> {
     await p.locator('button', { hasText: /^\s*volver\s*$/i }).first().click();
     // Segunda tarjeta del inicio: "Declaraciones juradas presentadas → Consultar".
     await p.locator('button', { hasText: /^\s*ingresar\s*$/i }).first().waitFor();
@@ -387,6 +419,8 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
           'Bajalo desde ARCA y usá "Subir Libro IVA".',
       );
     }
+    // Última celda con fecha del renglón: "Fecha de presentación".
+    const fecha = ((await fila.innerText()).match(/\d{2}\/\d{2}\/\d{4}/) ?? ['sin fecha'])[0];
     await Promise.all([
       p.waitForURL(/liva\.afip\.gob\.ar.*verVistaPrevia/i, { waitUntil: 'domcontentloaded' }),
       fila.locator('button[title="Ver"]').click(),
@@ -394,6 +428,7 @@ export class ArcaPlaywrightAdapter implements ArcaPortalPort {
     const texto = (await p.innerText('body')).replace(/\s+/g, ' ');
     if (cuitEnPantalla(texto) !== cuit) throw new Error('ARCA abrió el Libro IVA de otra persona: no se toca.');
     if (!texto.includes(nombre)) throw new Error(`ARCA abrió otro mes en lugar de ${nombre}: no se toca.`);
+    return fecha;
   }
 
   /** Libro Compras y Libro Ventas son la misma pantalla, con los mismos botones. */
